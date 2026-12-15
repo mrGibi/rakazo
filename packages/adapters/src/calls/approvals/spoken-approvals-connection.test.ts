@@ -27,9 +27,11 @@ const READING = `Potrzebuję zgody na mail: ${BODY} Wysłać?`;
 /** The model takes this long to say what the caller meant. */
 const UNDERSTAND_MS = 1_200;
 
-const pcm = (ms: number, sample: number) =>
-  Buffer.alloc(ms * 48, Buffer.from(Int16Array.of(sample).buffer)).toString("base64");
-const speech = (ms: number) => pcm(ms, 8_000);
+const tone = (ms: number, hz: number) => {
+  const wave = (_: unknown, i: number) => 8_000 * Math.sin((2 * Math.PI * hz * i) / 24_000);
+  return Buffer.from(Int16Array.from({ length: ms * 24 }, wave).buffer).toString("base64");
+};
+const speech = (ms: number) => tone(ms, 800);
 
 class FakeSocket extends EventEmitter {
   readonly OPEN = 1;
@@ -67,7 +69,7 @@ let alive: ReturnType<typeof setInterval>;
 function connect() {
   socket = new FakeSocket();
   alive = setInterval(() => {
-    socket.say({ type: "audio", seq: ++chunks, payload: pcm(100, 0) });
+    socket.say({ type: "audio", seq: ++chunks, payload: tone(100, 0) });
     socket.say({ type: "alive", received: socket.received });
   }, 100);
 }
@@ -75,14 +77,14 @@ function lose() {
   clearInterval(alive);
   socket.terminate();
 }
-/** The connection comes back with what the caller said meanwhile, which the model then hears. */
+/** The connection comes back with what the caller said meanwhile; the model hears no words in noise. */
 async function comeBack(recorded?: string) {
   const { received } = socket;
   connect();
   device.takeBack(socket as unknown as WebSocket, received);
   if (recorded) socket.say({ type: "audio", seq: ++chunks, payload: speech(600) });
   socket.say({ type: "alive", received });
-  if (!recorded) return;
+  if (!recorded || recorded === "noise") return;
   await vi.advanceTimersByTimeAsync(800);
   hear(recorded);
   await vi.advanceTimersByTimeAsync(1_900);
@@ -230,6 +232,28 @@ it.each([
   await approveNewReading();
 });
 
+it("takes noise in the break neither for a yes nor for having heard the reading", async () => {
+  say("Potrzebuję zgody na mail.");
+  await later(500);
+  lose();
+  say(`${BODY} Wysłać?`);
+  await later(3_000);
+  await comeBack("noise");
+  await later(6_000);
+  expect(readOuts).toBe(2);
+  say(READING);
+  await later(1_000);
+  lose();
+  await later(3_000);
+  await comeBack("noise");
+  await later(6_000);
+  expect(decided).toEqual([]);
+  hear("Tak, wyślij.");
+  await later();
+  expect(decided).toEqual([true]);
+  expect(readOuts).toBe(2);
+});
+
 it("does not count a break as one of the times an action may be read", async () => {
   lose();
   await later(3_000);
@@ -268,7 +292,7 @@ it("waits for the rest of what the caller said in the break", async () => {
   await later(1_700);
   expect(decided).toEqual([]);
   hear("ale napisz, że o siódmej.");
-  await later();
+  await later(3_000);
   expect(decided).toEqual([false]);
 });
 
