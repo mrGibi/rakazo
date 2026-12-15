@@ -51,7 +51,7 @@ import { LiveVoiceFloor } from "./live-voice-floor.js";
 import type { OpenedLiveVoice } from "./live-voice-model.js";
 import { LiveVoiceModel } from "./live-voice-model.js";
 import { liveVoiceNewsText, repeatsLiveModel, repliesToCaller } from "./live-voice-news.js";
-import { loadLiveVoiceOpening, onDeviceSound } from "./live-voice-opening.js";
+import { HeldOpening, loadLiveVoiceOpening } from "./live-voice-opening.js";
 import { LiveVoiceRuns } from "./live-voice-run.js";
 
 const MAX_CLIENT_MESSAGE_BYTES = 512 * 1024;
@@ -332,7 +332,7 @@ export class LiveVoiceBridge {
     let wordsAt = 0;
     let delegations: LiveVoiceDelegations | undefined;
     let approvals: SpokenApprovals | undefined;
-    let greeting: ReturnType<typeof onDeviceSound> | undefined;
+    let heldOpening: HeldOpening | undefined;
     const floor = new LiveVoiceFloor();
     /** Chat writes of the call, one after another so they keep the order of the conversation. */
     let transcriptChain = Promise.resolve();
@@ -348,7 +348,7 @@ export class LiveVoiceBridge {
       audio: (payload) => {
         if (params.screen) return takeScreenMessage?.({ type: "audio", payload });
         model?.appendAudio(payload);
-        greeting?.heard();
+        heldOpening?.deviceHeard();
       },
       other: (message) => takeScreenMessage?.(message),
       away: () => {
@@ -392,7 +392,7 @@ export class LiveVoiceBridge {
       closed = true;
       delegations?.end();
       approvals?.end();
-      greeting?.end();
+      heldOpening?.end();
       floor.end();
       if (durationTimer) {
         clearTimeout(durationTimer);
@@ -711,7 +711,8 @@ export class LiveVoiceBridge {
         switch (event.type) {
           case "audio":
             floor.modelSpoke(event.payload);
-            device.send({ type: "audio", payload: event.payload }, model?.owesWords);
+            if (heldOpening) heldOpening.say(event.payload, model?.owesWords);
+            else device.send({ type: "audio", payload: event.payload }, model?.owesWords);
             return;
           case "speech_partial":
             screen?.preview(event.delta);
@@ -909,18 +910,14 @@ export class LiveVoiceBridge {
         return;
       }
       if (setup.opening) {
-        const { context, greeting: words } = setup.opening;
+        const { context, greeting } = setup.opening;
         // A model without `delegation.context` is told both in one go.
-        const told = delegations ? words : [context, words].filter(Boolean).join("\n\n");
-        if (told) {
-          greeting = onDeviceSound(() =>
-            floor.speak({
-              say: () => model?.instruct(told),
-              unprompted: false,
-              stillTrue: () => true,
-            }),
+        const told = delegations ? greeting : [context, greeting].filter(Boolean).join("\n\n");
+        if (greeting)
+          heldOpening = new HeldOpening((payload, awaited) =>
+            device.send({ type: "audio", payload }, awaited),
           );
-        }
+        if (told) model.instruct(told);
       }
 
       this.calls.set(key, { actor, botId: params.botId, device, refusal });
