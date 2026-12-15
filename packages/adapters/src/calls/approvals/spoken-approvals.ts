@@ -1,3 +1,4 @@
+import { isFarewell } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging";
 import type { LiveVoiceDevice } from "../live-voice-device.js";
 import type { LiveVoiceFloor } from "../live-voice-floor.js";
@@ -349,6 +350,8 @@ export class SpokenApprovals {
   }
 
   private async judge(approval: Approval, words: string): Promise<Verdict> {
+    // "Okay, bye" ends the call and is no yes, so no model gets to take it for one.
+    if (isFarewell(words)) return "other";
     const { judge } = this.host;
     const reply = await judge.reply(words);
     if (!reply) return "failed";

@@ -20,7 +20,8 @@ import {
   phoneCallFixture,
   postgresOnly,
 } from "../../phone-calls/phone-call.test-support.js";
-import { LIVE_VOICE_TOOL_REPLIES } from "../live-voice.prompt.js";
+import { endCallFromTool } from "../call-request.js";
+import { LIVE_VOICE_DELEGATION_REPLIES, LIVE_VOICE_TOOL_REPLIES } from "../live-voice.prompt.js";
 import { LiveVoiceBridge } from "../live-voice-bridge.js";
 import type { AskModel } from "./spoken-approval-judge.js";
 import {
@@ -164,8 +165,26 @@ postgres("spoken approvals on a live call (PostgreSQL)", () => {
     return {
       told,
       hear,
-      say: (text: string) =>
-        emit({ type: "transcript", speaker: "agent", text, relayed: delegates }),
+      closed: once(client, "close"),
+      /** The bot's end_call tool. */
+      endCall: async (runId: string) => {
+        await fixture(() =>
+          endCallFromTool(
+            { prisma, events } as never,
+            { id: runId, spaceId, threadId, botId, trigger: "user" },
+            threadId,
+            botId,
+            { title: "Rozmowa", farewell: "Do usłyszenia!" },
+            "call:call-1:live-words",
+            false,
+          ),
+        );
+        await realtime.publish(`thread:${threadId}`, "1");
+      },
+      say: (text: string, relayed = delegates) =>
+        emit({ type: "transcript", speaker: "agent", text, relayed }),
+      /** The model hands something over although the caller said nothing new. */
+      delegate: () => emit({ type: "delegation", callId: `d${++delegation}` }),
       /** The device loses its connection and takes the call back on another one. */
       reconnect: async () => {
         client.terminate();
@@ -338,6 +357,36 @@ postgres("spoken approvals on a live call (PostgreSQL)", () => {
     await vi.waitFor(() => expect(readOuts(live)).toBe(2), LULL);
     expect((await card.state()).status).toBe("intended");
     await heardMail(live, ANIA);
+    live.hear("Tak, wyślij.");
+    await vi.waitFor(async () => expect((await card.state()).status).toBe("approved"), LULL);
+  });
+
+  it("leaves the action on the screen when the bot ends the call, whatever is said until then", async () => {
+    const live = await call();
+    live.hear("Odpisz Ani.");
+    const run = await live.newestRun(1);
+    const card = await live.askFor(run.id, ANIA);
+    await heardMail(live, ANIA);
+    await live.endCall(run.id);
+    await vi.waitFor(() => expect(live.told.at(-1)).toBe("Do usłyszenia!"), LULL);
+    live.hear("Tak, wyślij.");
+    await live.closed;
+    expect((await card.state()).status).toBe("intended");
+  });
+
+  it("does not take a goodbye in the action it reads out for the end of the call", async () => {
+    const live = await call();
+    live.hear("Odpisz Ani.");
+    const run = await live.newestRun(1);
+    const mail = { ...ANIA, body: "Do usłyszenia!" };
+    const card = await live.askFor(run.id, mail);
+    await heardMail(live, mail);
+    // After a sound of the caller the model reads on, and its lines no longer count as relayed.
+    live.say(mail.body, false);
+    live.delegate();
+    await vi.waitFor(() =>
+      expect(live.told.at(-1)).toBe(LIVE_VOICE_DELEGATION_REPLIES.alreadyWorking),
+    );
     live.hear("Tak, wyślij.");
     await vi.waitFor(async () => expect((await card.state()).status).toBe("approved"), LULL);
   });

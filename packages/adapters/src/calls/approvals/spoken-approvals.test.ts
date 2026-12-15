@@ -35,6 +35,7 @@ const REPLIES: Record<string, string> = {
   "Powtórz.": "repeat",
   "Jaka jest pogoda?": "other",
   Mhm: "unclear",
+  "Ok, pa.": "approve",
 };
 
 let floor: LiveVoiceFloor;
@@ -252,6 +253,14 @@ describe("consent", () => {
     approvals.said(reading(mail("1")));
     await hear("Powtórz.");
     expect(readOuts()).toHaveLength(2);
+  });
+
+  it("takes a goodbye as no consent, whatever the model makes of it", async () => {
+    approvals.said(reading(mail("1")));
+    await hear("Ok, pa.");
+    expect(decided).toEqual([]);
+    // It stays a goodbye for the rest of the call to act on.
+    expect(approvals.take("d2")).toBe(false);
   });
 
   it("takes silence as no consent", async () => {

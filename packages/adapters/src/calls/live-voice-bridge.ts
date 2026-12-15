@@ -535,6 +535,8 @@ export class LiveVoiceBridge {
           else approvals.news(!unprompted, tell);
         },
         (callId, farewell) => {
+          // Nothing said until the call closes may still approve an action.
+          approvals?.end();
           const stillTrue = () => true;
           if (farewell && !delegations?.acknowledged) {
             const say = () => answer(callId, farewell, true);
@@ -636,6 +638,7 @@ export class LiveVoiceBridge {
 
         if (name === "end_call") {
           const farewell = typeof args.farewell === "string" ? args.farewell.trim() : undefined;
+          approvals?.end();
           answer(toolCallId, LIVE_VOICE_TOOL_REPLIES.callEnded, false);
           setTimeout(() => {
             void cleanup(undefined, farewell);
