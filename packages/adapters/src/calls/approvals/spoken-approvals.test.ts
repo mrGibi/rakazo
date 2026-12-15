@@ -82,6 +82,7 @@ beforeEach(() => {
   approvals = new SpokenApprovals({
     judge: new SpokenApprovalJudge(ask),
     floor,
+    device: { lastSent: 0, got: () => true, whenCaughtUp: (run) => run() },
     load: async (runId) => cards.get(runId),
     decide: async (action, allow) => {
       if (decision === "done") decided.push(`${allow ? "allow" : "deny"} ${action.effectId}`);

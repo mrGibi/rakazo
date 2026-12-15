@@ -46,6 +46,7 @@ beforeEach(() => {
       return { provider: "fake", session, account: "subscription" };
     },
     renewedContext: (said) => `goes on: ${said}`,
+    renewing: () => undefined,
     onEvent: (event) => events.push(event),
   });
 });

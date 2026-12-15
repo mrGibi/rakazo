@@ -1,4 +1,5 @@
 import { bestEffort } from "@rakazo/logging";
+import type { LiveVoiceDevice } from "../live-voice-device.js";
 import type { LiveVoiceFloor } from "../live-voice-floor.js";
 import type { SpokenAction, SpokenDecision } from "./spoken-action.js";
 import type { SpokenApprovalJudge, SpokenReply } from "./spoken-approval-judge.js";
@@ -18,6 +19,7 @@ const MAX_READINGS = 2;
 interface SpokenApprovalHost {
   judge: SpokenApprovalJudge;
   floor: Pick<LiveVoiceFloor, "speak" | "quietMs" | "modelLeftMs">;
+  device: Pick<LiveVoiceDevice, "lastSent" | "got" | "whenCaughtUp">;
   load(runId: string): Promise<SpokenAction | undefined>;
   decide(action: SpokenAction, allow: boolean): Promise<SpokenDecision>;
   /** Gives the live model a text under a delegation; with `speak` it says something to it. */
@@ -45,6 +47,13 @@ interface Approval {
   /** The same as far as it went when the caller began to speak over it. */
   heardUntil?: string;
   cutShort: boolean;
+  /** The last message to the device before these lines, and the last one that belongs to them. */
+  sentAfter: number;
+  sentUpTo: number;
+  /** The connection broke off since, so nothing said after that belongs to the reading. */
+  sealed: boolean;
+  /** The caller may not have heard all of it, so it has to be read again. */
+  lost: boolean;
   heardWhole: boolean;
   checks: Map<string, Promise<boolean>>;
   /** What the caller said to it. */
@@ -58,12 +67,16 @@ type Verdict = Exclude<SpokenReply, "approve_details"> | "unheard" | "missed" | 
  * Approvals by voice on one call, one action at a time: the model reads out the text the server
  * built, and only words the caller says after hearing all of it can approve exactly that action.
  * Everything else leaves the card waiting on the screen, where it can be answered at any moment.
+ *
+ * A reading counts only if the device had all of it before its connection broke off, and only in
+ * the session of the live model it was read in.
  */
 export class SpokenApprovals {
   private queue: Approval[] = [];
   private current: Approval | undefined;
   private held: (() => void)[] = [];
   private paused = false;
+  private outOfReach = false;
   private ended = false;
   private talking = false;
   private talkingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,6 +100,10 @@ export class SpokenApprovals {
       returned: false,
       lines: [],
       cutShort: false,
+      sentAfter: 0,
+      sentUpTo: 0,
+      sealed: false,
+      lost: false,
       heardWhole: false,
       checks: new Map(),
       words: [],
@@ -119,10 +136,47 @@ export class SpokenApprovals {
   said(text: string): void {
     const { current } = this;
     // What the model says to an answer is no part of the reading.
-    if (current?.stage !== "reading" || current.words.length) return;
+    if (current?.stage !== "reading" || current.words.length || current.sealed) return;
     current.lines.push(text);
+    current.sentUpTo = this.host.device.lastSent;
     if (!current.heardWhole) void this.readWhole(current, current.lines.join(" "));
     this.watchSilence(current);
+  }
+
+  /** The device is out of reach, so the caller hears nothing more of a reading. */
+  away(): void {
+    this.outOfReach = true;
+    const { current } = this;
+    if (current?.stage !== "reading") return;
+    current.sealed = true;
+    if (!current.lines.length || !this.reached(current)) this.lose(current);
+  }
+
+  /** Whether an action was being read out or waits for its answer. */
+  back(): boolean {
+    this.outOfReach = false;
+    const { current } = this;
+    if (current?.stage !== "reading") return false;
+    this.watchSilence(current);
+    if (current.lost) {
+      this.readLost(current);
+      return true;
+    }
+    const { lines } = current;
+    void this.readWhole(current, lines.join(" ")).then((whole) => {
+      if (whole || this.current !== current || current.lines !== lines) return;
+      this.lose(current);
+      this.readLost(current);
+    });
+    return true;
+  }
+
+  /** Another session of the live model took over: it read nothing out, so nothing counts. */
+  renewed(): void {
+    const { current } = this;
+    if (current?.stage !== "reading") return;
+    this.lose(current);
+    this.readLost(current);
   }
 
   /** With `cutsOff`, what the model has sent but not yet played is dropped. */
@@ -144,7 +198,7 @@ export class SpokenApprovals {
   heard(text: string, talkedOver?: string): void {
     this.transcriptDone(true);
     const { current } = this;
-    if (current?.stage !== "reading" || !current.lines.length) return;
+    if (!current || !this.answerable(current)) return;
     if (!current.words.length)
       current.heardUntil =
         talkedOver === undefined
@@ -160,10 +214,15 @@ export class SpokenApprovals {
    */
   take(callId: string): false | Promise<boolean> {
     const { current } = this;
-    if (current?.stage !== "reading" || !current.lines.length) {
+    if (!current || !this.answerable(current)) {
       if (!this.understanding) return false;
     } else if (!this.understanding && !this.talking) return false;
     return this.takeReply(callId, current);
+  }
+
+  /** Words to a lost reading are still an answer to it, though they cannot approve it. */
+  private answerable({ stage, lines, lost }: Approval): boolean {
+    return stage === "reading" && (lines.length > 0 || lost);
   }
 
   private async takeReply(callId: string, current: Approval | undefined): Promise<boolean> {
@@ -212,17 +271,44 @@ export class SpokenApprovals {
     this.host.floor.speak({
       unprompted,
       stillTrue: () => this.current === approval,
-      say: () => {
-        approval.stage = "reading";
-        approval.readings += 1;
-        if (!goesOn) approval.lines = [];
-        approval.heardUntil = undefined;
-        approval.cutShort = false;
-        approval.heardWhole = false;
-        this.tell(approval, SPOKEN_APPROVAL_REPLIES.readOut(approval.action!.text), true);
-        this.watchSilence(approval);
-      },
+      say: () => this.startReading(approval, goesOn),
     });
+  }
+
+  /** Words of the caller that are being understood decide first what happens to it. */
+  private readLost(approval: Approval): void {
+    this.host.floor.speak({
+      unprompted: true,
+      stillTrue: () => this.current === approval && approval.lost && !this.understanding,
+      say: () => this.startReading(approval, false),
+    });
+  }
+
+  private reached({ sentAfter, sentUpTo }: Approval): boolean {
+    return this.host.device.got(sentAfter, sentUpTo);
+  }
+
+  private lose(approval: Approval): void {
+    // It is not the caller's doing, so it does not use up a reading.
+    if (!approval.lost) approval.readings -= 1;
+    approval.sealed = true;
+    approval.lost = true;
+  }
+
+  private startReading(approval: Approval, goesOn: boolean): void {
+    approval.stage = "reading";
+    approval.readings += 1;
+    if (!goesOn) {
+      approval.lines = [];
+      approval.sentAfter = this.host.device.lastSent;
+    }
+    approval.heardUntil = undefined;
+    approval.cutShort = false;
+    approval.sealed = false;
+    approval.lost = false;
+    approval.heardWhole = false;
+    this.tell(approval, SPOKEN_APPROVAL_REPLIES.readOut(approval.action!.text), true);
+    this.watchSilence(approval);
   }
 
   private tell(approval: Approval, text: string, speak: boolean): void {
@@ -253,6 +339,8 @@ export class SpokenApprovals {
     for (;;) {
       const words = approval.words.join(" ");
       const verdict = await this.judge(approval, words);
+      // A yes may go on with a "but" that the connection still holds back.
+      await new Promise<void>((resolve) => this.host.device.whenCaughtUp(resolve));
       const quiet = await this.callerDone();
       if (approval.words.join(" ") !== words) continue;
       approval.words = [];
@@ -288,6 +376,11 @@ export class SpokenApprovals {
     if (verdict !== "change" || this.current !== approval) this.host.settleWords();
     if (this.current !== approval) {
       this.tell(approval, SPOKEN_APPROVAL_REPLIES.settledElsewhere, this.replyCallIds.length > 0);
+      return true;
+    }
+    if (verdict === "approve" && !this.reached(approval)) this.lose(approval);
+    if (approval.lost && !["deny", "change", "failed"].includes(verdict)) {
+      this.read(approval, false);
       return true;
     }
     switch (verdict) {
@@ -417,7 +510,12 @@ export class SpokenApprovals {
     this.silenceTimer = setTimeout(
       () => {
         if (this.current !== approval) return;
-        if (this.understanding || this.talking || this.host.floor.quietMs < SILENCE_MS)
+        if (
+          this.outOfReach ||
+          this.understanding ||
+          this.talking ||
+          this.host.floor.quietMs < SILENCE_MS
+        )
           this.watchSilence(approval);
         else if (!approval.lines.length && approval.readings < MAX_READINGS)
           this.read(approval, false);

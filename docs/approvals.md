@@ -56,6 +56,8 @@ When it is on, the bot reads out who the action goes to and what it contains, an
   version and reads it out again.
 - An unclear answer, silence, a change of subject, talking over the reading or hanging up approves
   nothing. The card keeps waiting in the chat.
+- If the connection drops before you heard the whole reading, the bot reads it again once you are
+  back, and only then takes a yes.
 
 With several approvals waiting, the bot asks about one at a time. The card stays on the screen
 meanwhile, and whichever answer comes first counts. The chat shows when one was given by voice.

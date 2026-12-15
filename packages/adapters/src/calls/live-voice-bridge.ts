@@ -347,12 +347,14 @@ export class LiveVoiceBridge {
       away: () => {
         log.info("live voice device out of reach");
         floor.hold();
+        approvals?.away();
       },
       back: ({ catchUpMs, missedMs, replayMs, unheard, awaited }) => {
         const missed = replayMs ? "replayed" : unheard === undefined ? "nothing" : "to tell";
         log.info("live voice device back", { missed, missedMs, catchUpMs });
         floor.release({ catchUpMs, replayMs });
-        if (unheard === undefined) return;
+        // An action that was being read out is read again instead.
+        if (approvals?.back() || unheard === undefined) return;
         const backAt = Date.now();
         const tell = (lines: string) => model?.instruct(LIVE_VOICE_TOOL_REPLIES.missedWords(lines));
         floor.speak({
@@ -596,6 +598,7 @@ export class LiveVoiceBridge {
         approvals = new SpokenApprovals({
           judge: new SpokenApprovalJudge(this.deps.approvalQuestions(actor, setup.bot.id, signal)),
           floor,
+          device,
           load: (runId) =>
             runAsTenant(actor, () =>
               loadSpokenAction(this.deps.prisma, { spaceId: actor.spaceId, threadId, runId }),
@@ -743,6 +746,7 @@ export class LiveVoiceBridge {
         open: (request, account) => this.deps.openRealtime(actor, request, account),
         renewedContext: (said) =>
           liveVoiceCallContext(new Date(), setup.caller, { said, working: runs.working }),
+        renewing: () => approvals?.renewed(),
         onEvent: onProviderEvent,
       });
       const opened = await model.open();

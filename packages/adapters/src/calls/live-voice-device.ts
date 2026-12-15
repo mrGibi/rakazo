@@ -97,6 +97,10 @@ export class LiveVoiceDevice {
   /** The last number given to a message, and the last audio chunk that arrived. */
   private sent = 0;
   private received = 0;
+  /** The last message the device said it has. */
+  private confirmed = 0;
+  /** The number reached when speech was last left out, as a slow device had too much waiting. */
+  private leftOut = 0;
   private unconfirmed: Unconfirmed[] = [];
   /** Set while a returned device still sends what it recorded; nothing is sent to it then. */
   private returning = false;
@@ -140,6 +144,7 @@ export class LiveVoiceDevice {
 
   send(message: LiveVoiceCallMessage, awaited = false): void {
     if (this.ended) return;
+    this.sent += 1;
     if (!this.resumable) {
       this.transmit(message);
       return;
@@ -147,11 +152,23 @@ export class LiveVoiceDevice {
     if (message.type === "speech_started") {
       this.unconfirmed = this.unconfirmed.filter(({ message: { type } }) => type !== "audio");
     }
-    this.sent += 1;
     const numbered = { ...message, seq: this.sent };
     this.unconfirmed.push({ message: numbered, awaited });
     if (this.unconfirmed.length > MAX_UNCONFIRMED) this.unconfirmed.shift();
     if (!this.returning) this.transmit(numbered);
+  }
+
+  /** The number of the last message, for `got`. */
+  get lastSent(): number {
+    return this.sent;
+  }
+
+  /**
+   * Whether the device has everything sent after one message up to another. One that cannot come
+   * back confirms nothing, and its call ends with its connection.
+   */
+  got(after: number, upTo: number): boolean {
+    return this.leftOut <= after && (!this.resumable || this.confirmed >= upTo);
   }
 
   accepts(token: unknown): boolean {
@@ -179,6 +196,14 @@ export class LiveVoiceDevice {
   whenHeardOut(run: () => void): void {
     const cutOff = this.resumable && this.endedLoud && Date.now() - this.messageAt >= CUT_OFF_MS;
     if (cutOff) this.heardOutWaiters.push(run);
+    else run();
+  }
+
+  /** The same, but also waits while the caller may have said more that is yet to arrive. */
+  whenCaughtUp(run: () => void): void {
+    const now = Date.now();
+    const behind = this.away || now < this.heardOutAt || now - this.messageAt >= CUT_OFF_MS;
+    if (this.resumable && behind) this.heardOutWaiters.push(run);
     else run();
   }
 
@@ -327,13 +352,17 @@ export class LiveVoiceDevice {
 
   private confirm(received: unknown): void {
     const last = messageNumber(received);
+    this.confirmed = Math.max(this.confirmed, last);
     this.unconfirmed = this.unconfirmed.filter(({ message: { seq } }) => seq > last);
   }
 
   private transmit(message: LiveVoiceServerMessage): void {
     const { ws } = this;
     if (ws.readyState !== ws.OPEN) return;
-    if (message.type === "audio" && ws.bufferedAmount > MAX_CLIENT_BUFFERED_BYTES) return;
+    if (message.type === "audio" && ws.bufferedAmount > MAX_CLIENT_BUFFERED_BYTES) {
+      this.leftOut = this.sent;
+      return;
+    }
     ws.send(JSON.stringify(message));
   }
 

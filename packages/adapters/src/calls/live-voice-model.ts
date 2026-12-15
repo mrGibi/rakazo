@@ -29,6 +29,8 @@ interface LiveVoiceModelHost {
   open(request: SessionRequest, account?: string): Promise<OpenedLiveVoice>;
   /** The per-call facts for a session that takes over a conversation. */
   renewedContext(said: string): string;
+  /** The session broke off and another one takes over; what it was saying may be lost. */
+  renewing(): void;
   onEvent(event: RealtimeVoiceEvent): void;
 }
 
@@ -189,6 +191,7 @@ export class LiveVoiceModel {
     this.muted = this.lastSpeaker === "agent";
     this.callerSpoke = false;
     for (const { text } of this.unsaid.splice(0)) this.instruct(text);
+    this.host.renewing();
     getLogger().warn("live voice session broke off; opening another");
     // It settles what the broken session cost.
     await bestEffort("live-voice.close-broken-session", broken.close());
