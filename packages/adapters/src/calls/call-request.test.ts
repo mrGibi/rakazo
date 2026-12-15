@@ -391,6 +391,7 @@ describe("requestUserCall security", () => {
     userId: "user-1",
     threadId: "thread-1",
     botId: "bot-1",
+    trigger: "user",
   };
   const input = { reason: "Review the report", opening: "Can we review it?" };
   function fixture() {

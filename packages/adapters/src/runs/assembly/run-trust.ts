@@ -12,6 +12,7 @@ import {
   siteAlwaysAllowed,
 } from "@rakazo/core";
 import { sitesInText, urlSite } from "@rakazo/core/egress";
+import type { PrismaClient } from "@rakazo/db";
 import {
   findAutoReviewPreference,
   JsonColumnMismatchError,
@@ -70,6 +71,19 @@ export function connectorTrustKeys(
       .sort((left, right) => right.length - left.length)[0];
     return `${connection}:${app ?? action}`;
   });
+}
+
+/** The owner's instructions from the routines an outside event started; empty when none did. */
+export async function eventRoutineWords(
+  prisma: Pick<PrismaClient, "routine">,
+  run: { botId: string; spaceId: string; userId: string },
+  taskPrompt: string,
+): Promise<string> {
+  const routines = await prisma.routine.findMany({
+    where: { botId: run.botId, spaceId: run.spaceId, userId: run.userId },
+    select: { name: true, prompt: true },
+  });
+  return inboundRoutinePrompts(taskPrompt, routines).join("\n\n");
 }
 
 /** A run can cache restrictions, but a new organization policy can revoke a grant mid-run. */
@@ -158,13 +172,8 @@ export function createRunTrustLoaders(
     }
     // Saved when the routine fired, so a later edit cannot change what this run judges.
     if (run.trigger === "routine") return routineTaskInstructions(taskPrompt);
-    if (run.trigger === "webhook") {
-      const routines = await deps.prisma.routine.findMany({
-        where: { botId: botId, spaceId: run.spaceId, userId: run.userId },
-        select: { name: true, prompt: true },
-      });
-      return inboundRoutinePrompts(taskPrompt, routines).join("\n\n");
-    }
+    if (run.trigger === "webhook")
+      return eventRoutineWords(deps.prisma, { ...run, botId }, taskPrompt);
     return "";
   };
   // What the owner typed into this run's own question cards, which only the run's user can

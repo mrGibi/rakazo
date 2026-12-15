@@ -1,6 +1,7 @@
 import { isBackgroundRunTrigger } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { findDefaultVoiceCredential } from "@rakazo/db";
+import { eventRoutineWords } from "../runs/assembly/run-trust.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { createVoiceProvider, isVoiceProviderId } from "../voice/voice-factory.js";
 
@@ -13,10 +14,11 @@ import { createVoiceProvider, isVoiceProviderId } from "../voice/voice-factory.j
  */
 export async function phoneCallToolAccess(
   deps: Pick<ExecutorDeps, "phoneCalls" | "phoneCallsEnabled" | "prisma">,
-  run: { userId: string; spaceId: string; trigger: string },
+  run: { botId: string; userId: string; spaceId: string; trigger: string },
   parts: {
     records: {
       bot: { userId: string };
+      task: { prompt: string };
       conversationThread: { groupId: string | null; externalConversationId: string | null };
       nonOwnerChatRun: boolean;
       privateMemberUserId: string | null;
@@ -27,6 +29,8 @@ export async function phoneCallToolAccess(
   phoneCallsEnabled: boolean;
   readPhoneCallsEnabled: boolean;
   placeCallsEnabled: boolean;
+  /** An outside event started a routine the owner wrote, which may ring them too. */
+  ownerEventRoutine: boolean;
 }> {
   const { bot, conversationThread: thread, nonOwnerChatRun, privateMemberUserId } = parts.records;
   const readPhoneCallsEnabled =
@@ -36,17 +40,22 @@ export async function phoneCallToolAccess(
     !thread.externalConversationId &&
     !nonOwnerChatRun &&
     !isBackgroundRunTrigger(run.trigger);
+  const phoneCallsEnabled =
+    Boolean(deps.phoneCallsEnabled) &&
+    (run.userId === bot.userId || privateMemberUserId === run.userId) &&
+    !thread.externalConversationId &&
+    Boolean(
+      await deps.prisma.userVoiceCredential.findFirst({
+        where: { userId: run.userId },
+        select: { id: true },
+      }),
+    );
   return {
-    phoneCallsEnabled:
-      Boolean(deps.phoneCallsEnabled) &&
-      (run.userId === bot.userId || privateMemberUserId === run.userId) &&
-      !thread.externalConversationId &&
-      Boolean(
-        await deps.prisma.userVoiceCredential.findFirst({
-          where: { userId: run.userId },
-          select: { id: true },
-        }),
-      ),
+    phoneCallsEnabled,
+    ownerEventRoutine:
+      phoneCallsEnabled &&
+      run.trigger === "webhook" &&
+      Boolean((await eventRoutineWords(deps.prisma, run, parts.records.task.prompt)).trim()),
     readPhoneCallsEnabled,
     placeCallsEnabled:
       readPhoneCallsEnabled &&

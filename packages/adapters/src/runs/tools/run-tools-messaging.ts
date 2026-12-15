@@ -256,12 +256,11 @@ export const messagingTools: ToolHandlers = {
   async call_user(ctx, call) {
     const { deps, run, thread } = ctx;
     const { args } = call;
-    if (
-      ctx.source.messagingChannelRun ||
-      thread.groupId ||
-      ctx.source.voiceCall ||
-      !ctx.source.ownerStartedRun
-    ) {
+    const ownersOwn =
+      ctx.source.ownerStartedRun ||
+      // An outside event only through a routine the owner wrote, never by its own words.
+      (run.trigger === "webhook" && Boolean((await ctx.trust.loadOwnerWords()).trim()));
+    if (ctx.source.messagingChannelRun || thread.groupId || ctx.source.voiceCall || !ownersOwn) {
       return call.finish({
         error: "Calls require a user-initiated chat or routine in a one-to-one conversation.",
       });

@@ -207,6 +207,8 @@ export function selectBuiltinToolsForRun(options: {
   calendarEnabled?: boolean;
   collectionsEnabled?: boolean;
   phoneCallsEnabled?: boolean;
+  /** An outside event started this run through a routine the owner wrote, which may say to call. */
+  ownerEventRoutine?: boolean;
   /** place_call: the owner's own chat, with telephony and a realtime voice connection. */
   placeCallsEnabled?: boolean;
   /** read_phone_call: the owner's own chat, including the wake after a call ends. */
@@ -381,7 +383,10 @@ export function selectBuiltinToolsForRun(options: {
       (options.userComputerScreen || !USER_COMPUTER_SCREEN_TOOLS.has(tool.name)) &&
       (options.phoneAppUsage || tool.name !== PHONE_APP_USAGE_TOOL) &&
       (options.routineItemsEnabled || tool.name !== ROUTINE_ITEMS_TOOL) &&
-      ((options.phoneCallsEnabled && ownChatRun && !options.voiceCall) ||
+      ((options.phoneCallsEnabled &&
+        (ownChatRun || (options.ownerEventRoutine && !options.groupId)) &&
+        !options.messagingChannelRun &&
+        !options.voiceCall) ||
         tool.name !== "call_user") &&
       (options.placeCallsEnabled || tool.name !== "place_call") &&
       (options.readPhoneCallsEnabled || tool.name !== "read_phone_call") &&

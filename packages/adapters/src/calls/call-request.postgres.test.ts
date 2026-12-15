@@ -282,4 +282,110 @@ postgres("call isolation and cooldown (PostgreSQL)", () => {
       await pool.end();
     }
   });
+
+  it("stops ringing for events nobody picks up for, until a call is answered", async () => {
+    const { prisma, pool } = createDb(process.env.DATABASE_URL!);
+    const id = `call-events-${randomUUID()}`;
+    const userId = `${id}-user`;
+    const spaceId = `${id}-space`;
+    const organizationId = `${id}-org`;
+    const fixture = <T>(fn: () => Promise<T>) => runAsSystem("test fixture", fn);
+    try {
+      const bot = await fixture(async () => {
+        await prisma.user.create({
+          data: { id: userId, name: "Call tester", email: `${id}@rakazo.test` },
+        });
+        await prisma.organization.create({
+          data: { id: organizationId, name: "Call tests", slug: id, createdAt: new Date() },
+        });
+        await prisma.space.create({ data: { id: spaceId, organizationId, name: "Call tests" } });
+        await prisma.member.create({
+          data: {
+            id: `${id}-member`,
+            organizationId,
+            userId,
+            role: "owner",
+            createdAt: new Date(),
+          },
+        });
+        await prisma.spaceMember.create({
+          data: {
+            id: `${id}-space-member`,
+            spaceId,
+            organizationId,
+            userId,
+            createdAt: new Date(),
+          },
+        });
+        await prisma.userVoiceCredential.create({
+          data: { userId, provider: "scripted", secretId: "fake-secret" },
+        });
+        return prisma.bot.create({
+          data: {
+            spaceId,
+            userId,
+            name: "Terrace",
+            color: "ink",
+            thread: { create: { spaceId, userId } },
+          },
+          include: { thread: true },
+        });
+      });
+      const threadId = bot.thread!.id;
+      const jobs = {
+        enqueue: vi.fn(async (_job: BackgroundJob) => undefined),
+        enqueueIn: vi.fn(),
+        enqueueManyIn: vi.fn(),
+        cancelIn: vi.fn(),
+        cancel: vi.fn(),
+        close: vi.fn(),
+      };
+      const deps = {
+        prisma,
+        events: createThreadEvents(prisma),
+        jobs,
+        phoneCallsEnabled: true,
+        phoneCallCooldownMinutes: 0,
+      };
+      const owner = { spaceId, userId, botId: bot.id, threadId };
+      /** Rings for a new run, then leaves the call the way it ended. */
+      const ring = async (trigger: string, ended: "missed" | "declined" | "answered") => {
+        const run = await fixture(async () => {
+          const task = await prisma.task.create({
+            data: { ...owner, prompt: "Call test", status: "running" },
+          });
+          return prisma.run.create({
+            data: { ...owner, taskId: task.id, status: "running", trigger },
+          });
+        });
+        const result = await runAsSystem("agent run tool call", () =>
+          requestUserCall(deps, run, { reason: "Motion", opening: "Hello." }),
+        );
+        const [ringing] = await loadUserIncomingCalls(prisma, userId);
+        if (ringing)
+          await fixture(() =>
+            settleCallRequest(deps, {
+              threadId,
+              callId: ringing.incomingCall.callId,
+              from: ["ringing"],
+              status: ended,
+            }),
+          );
+        return result;
+      };
+      const rang = { ok: true, status: "ringing" };
+      for (const ended of ["missed", "declined", "missed"] as const) {
+        expect(await ring("webhook", ended)).toEqual(rang);
+      }
+      expect(await ring("webhook", "missed")).toHaveProperty("error");
+      // What the owner set up themselves still rings, and picking up clears the count.
+      expect(await ring("routine", "answered")).toEqual(rang);
+      expect(await ring("webhook", "missed")).toEqual(rang);
+    } finally {
+      await prisma.organization.deleteMany({ where: { id: organizationId } });
+      await prisma.user.deleteMany({ where: { id: userId } });
+      await prisma.$disconnect();
+      await pool.end();
+    }
+  });
 });

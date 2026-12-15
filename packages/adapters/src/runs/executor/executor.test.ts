@@ -5158,6 +5158,12 @@ describe("call_user availability", () => {
     expect(offered({ messagingChannelRun: true })).toBe(false);
     expect(offered({ trigger: "tickets" })).toBe(false);
     expect(offered({ trigger: "webhook" })).toBe(false);
+    const ownerEventRoutine = true;
+    expect(offered({ trigger: "webhook", ownerEventRoutine })).toBe(true);
+    expect(offered({ trigger: "webhook", ownerEventRoutine, groupId: "group-1" })).toBe(false);
+    expect(offered({ trigger: "webhook", ownerEventRoutine, messagingChannelRun: true })).toBe(
+      false,
+    );
     expect(offered({ trigger: "bot_message" })).toBe(false);
     expect(offered({ trigger: "routine" })).toBe(true);
     expect(offered({ trigger: "follow_up", followUpFromUser: false })).toBe(false);

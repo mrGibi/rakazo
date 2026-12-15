@@ -32,6 +32,9 @@ import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 const REASON_MAX = 120;
 const OPENING_MAX = 240;
 const ANSWER_CONFIRMATION_MS = 120_000;
+/** Events can repeat all night, so after this many calls nobody took they come as messages. */
+const UNANSWERED_EVENT_CALLS_MAX = 3;
+const UNANSWERED_EVENT_CALLS_WINDOW_MS = 12 * 60 * 60_000;
 
 type CallRequestStatus = CallRequestBlock["status"];
 
@@ -63,6 +66,35 @@ export async function callRequestRefusal(
     return `You already called the user in the last ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Send a message instead of calling again.`;
   }
   return null;
+}
+
+/** Why an outside event may not ring again: nobody took the calls events made lately. */
+async function eventCallRefusal(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<string | null> {
+  const calls = await tx.message.findMany({
+    where: {
+      thread: { userId },
+      role: "bot",
+      clientNonce: { startsWith: CALL_CLIENT_NONCE_PREFIX, endsWith: ":request" },
+      createdAt: { gt: new Date(Date.now() - UNANSWERED_EVENT_CALLS_WINDOW_MS) },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: { id: true, blocks: true, runId: true },
+  });
+  const answered = calls.findIndex(
+    (call) => callRequestBlock(storedMessageBlocks(call))?.status === "answered",
+  );
+  const runIds = calls
+    .slice(0, answered === -1 ? undefined : answered)
+    .flatMap(({ runId }) => runId ?? []);
+  if (runIds.length < UNANSWERED_EVENT_CALLS_MAX) return null;
+  const byEvents = await tx.run.count({ where: { id: { in: runIds }, trigger: "webhook" } });
+  return byEvents < UNANSWERED_EVENT_CALLS_MAX
+    ? null
+    : `The user did not take the last ${UNANSWERED_EVENT_CALLS_MAX} calls that events made. Send a message instead of calling.`;
 }
 
 export function newCallRequest(input: {
@@ -245,7 +277,14 @@ export async function requestUserCall(
     runLease?: ExecutorDeps["runLease"];
     notifications?: NotificationProvider;
   },
-  run: { id: string; spaceId: string; userId: string; threadId: string; botId: string },
+  run: {
+    id: string;
+    spaceId: string;
+    userId: string;
+    threadId: string;
+    botId: string;
+    trigger: string;
+  },
   input: { reason: string; opening: string },
 ) {
   if (!deps.phoneCallsEnabled) return { error: "Calls are disabled." };
@@ -286,11 +325,12 @@ export async function requestUserCall(
       });
       const targetBot = target?.bot ?? target?.memberBot;
       if (!targetBot) return { error: "Calls require the bot's own one-to-one chat." };
-      const refusal = await callRequestRefusal(tx, {
-        ...run,
-        groupChat: false,
-        phoneCallCooldownMinutes: deps.phoneCallCooldownMinutes,
-      });
+      const refusal =
+        (await callRequestRefusal(tx, {
+          ...run,
+          groupChat: false,
+          phoneCallCooldownMinutes: deps.phoneCallCooldownMinutes,
+        })) ?? (run.trigger === "webhook" ? await eventCallRefusal(tx, run.userId) : null);
       if (refusal) return { error: refusal };
       const message = await createThreadMessageInTransaction(tx, {
         threadId: run.threadId,
