@@ -1287,6 +1287,25 @@ it("keeps non-site and review-reason multiline details visible without collapsin
   expect(container.textContent).toContain("Subject: Report");
 });
 
+it("says when an approval was answered by voice", async () => {
+  const block: AskBlock = {
+    kind: "ask",
+    approvalEffectId: "effect-voice",
+    text: "Allow Gmail send email?",
+    status: "answered",
+    answer: "allow",
+    spoken: true,
+    actions: [
+      { id: "allow", label: "Allow once" },
+      { id: "deny", label: "Deny" },
+    ],
+  };
+  await render(block);
+  expect(container.textContent).toContain("Approved by voice");
+  await render({ ...block, answer: "deny" });
+  expect(container.textContent).toContain("Denied by voice");
+});
+
 it("decodes Markdown escapes in settled approval titles", async () => {
   await render({
     kind: "ask",

@@ -35,6 +35,7 @@ import { NativeSymbol } from "../../components/native/native-symbol";
 import {
   ApprovalModeRow,
   ApprovalRulesRow,
+  SpokenApprovalsRow,
 } from "../../components/settings/approval-settings-rows";
 import {
   SettingsGroup,
@@ -460,6 +461,14 @@ export default function Account() {
             disabled={signingOut}
             leading={icon({ ios: "checkmark.shield", android: "shield-checkmark-outline" })}
           />
+          {approvals.settings?.spokenApprovals === undefined ? null : (
+            <SpokenApprovalsRow
+              key="spoken-approvals"
+              approvals={approvals}
+              disabled={signingOut}
+              leading={icon({ ios: "mic", android: "mic-outline" })}
+            />
+          )}
           {approvals.ruleCount ? (
             <ApprovalRulesRow
               key="approval-rules"

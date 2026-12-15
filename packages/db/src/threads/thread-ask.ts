@@ -117,6 +117,8 @@ export interface AnswerRunInput {
   dismiss?: boolean;
   /** Ends an approval card nobody answered in time, as a deny the run is told expired. */
   expired?: boolean;
+  /** The user decided an approval card out loud on a live call; never client-supplied. */
+  spoken?: true;
 }
 
 /** What a call whose approval card expired unanswered returns to the bot. */
@@ -548,6 +550,7 @@ async function commitAnswerRunInput(
             : {}),
           ...(dismissed ? { dismissed: true as const } : {}),
           ...(expired ? { expired: true as const } : {}),
+          ...(input.spoken && approvalAsk ? { spoken: true as const } : {}),
           ...(input.remember === false ? { remembered: false as const } : {}),
           ...(editedDraft && pendingAsk.outgoingDraft
             ? { outgoingDraft: { ...pendingAsk.outgoingDraft, values: editedDraft.values } }
@@ -619,6 +622,7 @@ export async function answerRunInput(
         effectKind: committed.approval.effectKind,
         effectId: committed.approval.effectId,
         runId: input.runId,
+        ...(input.spoken ? { via: "voice" } : {}),
       },
     });
   }

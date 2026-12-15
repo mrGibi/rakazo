@@ -161,9 +161,13 @@ export function OutgoingDraftCard({
           {status === "expired"
             ? t`Expired`
             : status === "discarded"
-              ? t`Discarded`
+              ? block.spoken
+                ? t`Discarded by voice`
+                : t`Discarded`
               : status === "approved"
-                ? t`Approved`
+                ? block.spoken
+                  ? t`Approved by voice`
+                  : t`Approved`
                 : t`No longer active`}
         </Text>
       )}

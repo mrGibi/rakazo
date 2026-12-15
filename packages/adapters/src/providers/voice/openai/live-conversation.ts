@@ -42,8 +42,14 @@ export class LiveConversation {
     options: { partyTurnsEnd?: boolean } = {},
   ) {
     this.transcript = new LiveTranscript(
-      (speaker, text, relayed) =>
-        onEvent({ type: "transcript", speaker, text, ...(relayed ? { relayed } : {}) }),
+      ({ speaker, text, relayed, talkedOver }) =>
+        onEvent({
+          type: "transcript",
+          speaker,
+          text,
+          ...(relayed ? { relayed } : {}),
+          ...(talkedOver === undefined ? {} : { talkedOver }),
+        }),
       options.partyTurnsEnd,
     );
   }

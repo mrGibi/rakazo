@@ -40,10 +40,11 @@ import type { RpcClient } from "../../lib/query/rpc";
 import { errorText } from "../../lib/query/user-error";
 import { SpendingLimitSettings } from "../billing/SpendingLimitSettings";
 import { Notice } from "../Notice";
-import { SettingsGroup, SettingsRow } from "./SettingsRows";
+import { SettingsGroup, SettingsRow, SettingsSwitchRow } from "./SettingsRows";
 
 type Change =
   | { kind: "mode"; mode: ApprovalMode }
+  | { kind: "spoken"; spokenApprovals: boolean }
   | { kind: "rule"; rule: Pick<ActionApprovalRule, "effect" | "matchKind" | "matchValue"> }
   | { kind: "remove"; rule: ActionApprovalRule };
 
@@ -61,6 +62,7 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
   const loadFailed = rulesQuery.error ?? autoReviewQuery.error;
   const failures: Record<Change["kind"], string> = {
     mode: t`Could not save Auto Review`,
+    spoken: t`Could not save that preference`,
     rule: t`Could not save rule`,
     remove: t`Could not remove rule`,
   };
@@ -69,6 +71,10 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
     save: async (next: Change, rpc) => {
       if (next.kind === "mode") {
         return setAutoReview(await rpc.autoReview.set({ scope, mode: next.mode }));
+      }
+      if (next.kind === "spoken") {
+        const { spokenApprovals } = next;
+        return setAutoReview(await rpc.autoReview.set({ scope, spokenApprovals }));
       }
       if (next.kind === "rule") return putRule(next.rule, rpc);
       await rpc.approvalRules.remove({ scope, id: next.rule.id });
@@ -157,6 +163,21 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
             <p className="mt-1 text-body-sm text-muted-foreground">{modeDetail}</p>
           ) : null}
         </SettingsRow>
+        {autoReview?.spokenApprovals === undefined ? null : (
+          <SettingsSwitchRow
+            data-testid="spoken-approvals"
+            label={<Trans>Approve by voice on calls</Trans>}
+            description={
+              <Trans>
+                The bot reads the action out and waits for your yes. Payments, passwords, permission
+                changes and anything too long to read out stay on screen.
+              </Trans>
+            }
+            checked={autoReview.spokenApprovals}
+            disabled={loading || saving}
+            onCheckedChange={(spokenApprovals) => change.run({ kind: "spoken", spokenApprovals })}
+          />
+        )}
       </SettingsGroup>
       {/* Spending is the person's own across every Space, so it is set with the account's approvals. */}
       {scope === "account" ? <SpendingLimitSettings /> : null}

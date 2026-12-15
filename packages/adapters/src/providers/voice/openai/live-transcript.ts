@@ -6,6 +6,8 @@ interface Line {
   relayed: boolean;
   /** The other side has spoken since, or the turn is over: a short pause finishes this line. */
   yielded: boolean;
+  /** For the far end: how far the model's line went before they spoke over the rest of it. */
+  talkedOver?: string;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -19,6 +21,8 @@ const START_OVER_MS = 1_000;
 const EARLY_ANSWER_MS = 600;
 /** The first words of a result can be dated this long before the model is said to have read it. */
 const EARLY_RESULT_MS = 400;
+/** The model falls silent this soon after it is interrupted; more than that is talking on. */
+const TALKING_ON_MS = 600;
 const SENTENCE_END = /[.!?…。！？]\s*$/u;
 /** Sounds such as "[chuckle]" between the words; a line can end in the middle of one. */
 const CUES = /\s*\[[\p{Ll} ]+(?:\]|$)/gu;
@@ -35,7 +39,12 @@ export class LiveTranscript {
   private relaying = false;
 
   constructor(
-    private readonly emit: (speaker: Speaker, text: string, relayed: boolean) => void,
+    private readonly emit: (line: {
+      speaker: Speaker;
+      text: string;
+      relayed: boolean;
+      talkedOver?: string;
+    }) => void,
     private readonly partyTurnsEnd = false,
   ) {}
 
@@ -134,18 +143,33 @@ export class LiveTranscript {
     );
   }
 
+  /** The far end spoke while the model went on with the line before theirs. */
+  private markTalkedOver(): void {
+    const [agent, party] = this.lines;
+    const from = party?.words[0]?.at;
+    if (agent?.speaker !== "agent" || from === undefined) return;
+    if (agent.words.at(-1)!.at - from <= TALKING_ON_MS) return;
+    party!.talkedOver = lineText(agent.words.filter((word) => word.at <= from));
+  }
+
   private emitFirst(count: number): void {
+    this.markTalkedOver();
     for (const line of this.lines.splice(0, count)) {
       clearTimeout(line.timer);
-      const text = line.words
-        .map((word) => word.text)
-        .join("")
-        .replace(CUES, "")
-        .replace(/\s+/gu, " ")
-        .trim();
-      if (hasWords(text)) this.emit(line.speaker, text, line.relayed);
+      const text = lineText(line.words);
+      const { speaker, relayed, talkedOver } = line;
+      if (hasWords(text)) this.emit({ speaker, text, relayed, talkedOver });
     }
   }
+}
+
+function lineText(words: Line["words"]): string {
+  return words
+    .map((word) => word.text)
+    .join("")
+    .replace(CUES, "")
+    .replace(/\s+/gu, " ")
+    .trim();
 }
 
 /** Whether a fragment says something; background noise is transcribed as lone punctuation. */

@@ -22,7 +22,8 @@ The main entry points are:
   reply, silence and continuation guidance.
 - `packages/adapters/src/approvals/auto-review.prompt.ts` and
   `packages/adapters/src/messaging/team-chat/team-chat-judge.prompt.ts`:
-  approval and engagement judges.
+  approval and engagement judges; `packages/adapters/src/calls/approvals/spoken-approvals.prompt.ts`
+  holds the one for approvals given by voice.
 - `packages/adapters/src/runtime/context/history-compaction.prompt.ts` and
   `apps/api/src/calls/speech-summary.prompt.ts`: conversation and spoken summaries.
 - The remaining prompt files cover shared messaging, helper tasks, memory,

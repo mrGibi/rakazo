@@ -6,7 +6,7 @@ import { native } from "../../lib/native/native";
 import type { ApprovalSettings } from "../../lib/settings/approval-settings";
 import { NativeSymbol } from "../native/native-symbol";
 import { MenuPickerMenu } from "../ui/menu-picker";
-import { SettingsRow } from "./settings-group";
+import { SettingsRow, SettingsSwitch } from "./settings-group";
 
 /** The approval mode as a settings row; tapping opens a native menu with the current mode checked. */
 export function ApprovalModeRow({
@@ -61,7 +61,7 @@ export function ApprovalModeRow({
       label={t`Approvals`}
       onChange={(key) => {
         const choice = choices.find((entry) => entry.key === key);
-        if (choice) void approvals.setMode(choice.key);
+        if (choice) void approvals.save({ mode: choice.key });
       }}
       value={settings?.mode ?? ""}
     >
@@ -90,6 +90,29 @@ export function ApprovalModeRow({
         />
       </View>
     </MenuPickerMenu>
+  );
+}
+
+/** Whether actions may be approved by voice on a call; rendered only where the server offers it. */
+export function SpokenApprovalsRow({
+  approvals,
+  disabled = false,
+  leading,
+}: {
+  approvals: ApprovalSettings;
+  disabled?: boolean;
+  leading?: ReactNode;
+}) {
+  const { t } = useLingui();
+  return (
+    <SettingsSwitch
+      label={t`Approve by voice on calls`}
+      detail={t`The bot reads the action out and waits for your yes. Payments, passwords, permission changes and anything too long to read out stay on screen.`}
+      value={approvals.settings?.spokenApprovals ?? false}
+      disabled={disabled || approvals.pending || Boolean(approvals.loadError)}
+      leading={leading}
+      onChange={(spokenApprovals) => void approvals.save({ spokenApprovals })}
+    />
   );
 }
 

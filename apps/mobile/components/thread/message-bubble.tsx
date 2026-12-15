@@ -459,7 +459,12 @@ const MessageBubbleContent = memo(function MessageBubbleContent({
         {isSettledApproval(askBlock) ? (
           <SettledApprovalRow
             askBlock={askBlock}
-            statusLabel={formatApprovalAnswer(askBlock.answer, askBlock.actions, true)}
+            statusLabel={formatApprovalAnswer(
+              askBlock.answer,
+              askBlock.actions,
+              true,
+              askBlock.spoken,
+            )}
             tokens={tokens}
             actionProps={actionProps}
           />

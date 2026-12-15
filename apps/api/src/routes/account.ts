@@ -492,9 +492,12 @@ export function accountRoutes(ctx: RouterContext) {
           saveAutoReviewPreference(
             tx,
             context.actor,
-            input.mode
-              ? approvalPreferenceFromMode(input.mode)
-              : { enabled: input.enabled, skipApprovals: input.skipApprovals },
+            {
+              ...(input.mode
+                ? approvalPreferenceFromMode(input.mode)
+                : { enabled: input.enabled, skipApprovals: input.skipApprovals }),
+              spokenApprovals: input.spokenApprovals,
+            },
             defaultAutoReviewPreference,
             input.scope,
             input.expectedTarget,

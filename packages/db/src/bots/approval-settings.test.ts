@@ -52,8 +52,8 @@ describe("approval rules", () => {
         ? client.actionAutoReviewPreference
         : client.userActionAutoReviewPreference;
       const block = { ...rule, matchValue: "delete", effect: "deny" };
-      const never = { enabled: true, skipApprovals: true };
-      const ask = { enabled: false, skipApprovals: false };
+      const never = { enabled: true, skipApprovals: true, spokenApprovals: true };
+      const ask = { enabled: false, skipApprovals: false, spokenApprovals: true };
       preferences.findUnique.mockResolvedValue(never);
       rules.findMany.mockResolvedValue([rule, block]);
       await expect(listApprovalRules(client.prisma, scope)).resolves.toEqual([block]);
@@ -229,7 +229,7 @@ describe("auto review", () => {
         client.prisma,
         scope,
         { enabled: true },
-        { enabled: false, skipApprovals: false },
+        { enabled: false, skipApprovals: false, spokenApprovals: false },
         "space",
         { scope: "space", spaceId: scope.spaceId },
       ),
@@ -253,12 +253,12 @@ describe("auto review", () => {
       client.prisma,
       scope,
       { skipApprovals: true },
-      { enabled: false, skipApprovals: false },
+      { enabled: false, skipApprovals: false, spokenApprovals: false },
     );
 
     expect(client.userActionAutoReviewPreference.upsert).toHaveBeenCalledWith({
       where: { userId: "user" },
-      create: { userId: "user", enabled: false, skipApprovals: true },
+      create: { userId: "user", enabled: false, skipApprovals: true, spokenApprovals: false },
       update: { skipApprovals: true },
     });
     expect(client.actionAutoReviewPreference.findUnique).not.toHaveBeenCalled();
@@ -272,7 +272,7 @@ describe("auto review", () => {
       client.prisma,
       scope,
       { skipApprovals: true },
-      { enabled: false, skipApprovals: false },
+      { enabled: false, skipApprovals: false, spokenApprovals: false },
     );
 
     const locks = vi.mocked(client.prisma.$queryRaw).mock;
@@ -292,13 +292,19 @@ describe("auto review", () => {
       client.prisma,
       scope,
       { enabled: true },
-      { enabled: false, skipApprovals: false },
+      { enabled: false, skipApprovals: false, spokenApprovals: false },
       "space",
     );
 
     expect(client.actionAutoReviewPreference.upsert).toHaveBeenCalledWith({
       where: { spaceId_userId: { spaceId: "space", userId: "user" } },
-      create: { spaceId: "space", userId: "user", enabled: true, skipApprovals: false },
+      create: {
+        spaceId: "space",
+        userId: "user",
+        enabled: true,
+        skipApprovals: false,
+        spokenApprovals: false,
+      },
       update: { enabled: true },
     });
     expect(client.userActionAutoReviewPreference.upsert).not.toHaveBeenCalled();

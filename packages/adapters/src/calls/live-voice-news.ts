@@ -14,7 +14,9 @@ export type LiveVoiceNews =
   | { kind: "aside"; text: string }
   /** The words joined work under way, whose answer comes with a newer delegation. */
   | { kind: "joined" }
-  | { kind: "needs_user" | "long" | "failed" | "queued" | "unreachable" };
+  /** This run waits for an approval or an answer from the user. */
+  | { kind: "needs_user"; runId: string }
+  | { kind: "long" | "failed" | "queued" | "unreachable" };
 
 /** The bot's answer as plain sentences that fit one spoken result. */
 function spokenAnswer(text: string, cut = false): string {

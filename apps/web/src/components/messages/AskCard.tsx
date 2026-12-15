@@ -109,8 +109,10 @@ function formatAnsweredState(
   approval: boolean,
   outcome?: "created" | "cancelled",
   actions?: AskBlock["actions"],
+  spoken?: boolean,
 ): string {
   if (!answer) return t`Answered`;
+  if (spoken) return answer === "deny" ? t`Denied by voice` : t`Approved by voice`;
   if (!approval) return answer === "approved" ? t`Sent` : selectedAskActionLabel(answer, actions);
   if (outcome === "created") return t`Created`;
   if (outcome === "cancelled") return t`Cancelled`;
@@ -333,6 +335,7 @@ function PromptAskCard({
           true,
           approvalActions?.find((action) => action.id === displayedAnswer)?.outcome,
           askActions,
+          block.spoken,
         );
     const title = settledApprovalTitle(block.text);
     const icon = accepted ? (

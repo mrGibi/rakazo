@@ -21,8 +21,10 @@ export function formatApprovalAnswer(
   answer: string | undefined,
   actions: AskAction[] | undefined,
   approval: boolean,
+  spoken?: boolean,
 ): string {
   if (!answer) return t`Answered`;
+  if (spoken) return answer === "deny" ? t`Denied by voice` : t`Approved by voice`;
   const selectedAction = actions?.find((action) => action.id === answer);
   const outcome = selectedAction?.outcome;
   if (approval && outcome === "created") return t`Created`;

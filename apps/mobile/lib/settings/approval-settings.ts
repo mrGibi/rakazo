@@ -7,12 +7,14 @@ import { errorText } from "../api/user-error";
 import type { SettingsTarget } from "../query/settings-target";
 import { settingsRpc } from "../query/settings-target";
 
+type Change = { mode: ApprovalMode } | { spokenApprovals: boolean };
+
 export type ApprovalSettings = {
   settings: ActionAutoReviewSettings | null;
   ruleCount: number;
   loadError: string | null;
   pending: boolean;
-  setMode: (mode: ApprovalMode) => Promise<void>;
+  save: (change: Change) => Promise<void>;
   retry: () => void;
 };
 
@@ -73,16 +75,17 @@ export function useApprovalSettings(target: SettingsTarget, enabled = true): App
     }, [attempt, enabled, rpc, scope, t]),
   );
 
-  async function setMode(mode: ApprovalMode) {
-    if (!settings || saving.current || mode === settings.mode) return;
+  async function save(change: Change) {
+    if (!settings || saving.current) return;
+    if ("mode" in change && change.mode === settings.mode) return;
     const previous = settings;
     const resetsAtSave = resets.current;
     saves.current += 1;
     saving.current = true;
     setPending(true);
-    setSettings({ ...previous, mode });
+    setSettings({ ...previous, ...change });
     try {
-      const saved = await rpc("autoReview/set", { scope, mode });
+      const saved = await rpc("autoReview/set", { scope, ...change });
       if (resets.current === resetsAtSave) setSettings(saved);
     } catch (err) {
       if (resets.current === resetsAtSave) setSettings(previous);
@@ -104,5 +107,5 @@ export function useApprovalSettings(target: SettingsTarget, enabled = true): App
     setAttempt((count) => count + 1);
   };
 
-  return { settings, ruleCount, loadError, pending, setMode, retry };
+  return { settings, ruleCount, loadError, pending, save, retry };
 }

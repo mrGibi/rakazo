@@ -65,13 +65,15 @@ export type RealtimeVoiceEvent =
   | { type: "party_speaking" }
   /**
    * A finished line of speech: the model's own (`agent`) or the far end's (`party`). `relayed`
-   * marks the model reading out a result it was handed with `toolResult`.
+   * marks the model reading out a result it was handed with `toolResult`. `talkedOver` is how far
+   * the model's line before the far end's got before they began to speak over the rest of it.
    */
   | {
       type: "transcript";
       speaker: "agent" | "party";
       text: string;
       relayed?: boolean;
+      talkedOver?: string;
       itemId?: string;
       currentFinal?: boolean;
     }

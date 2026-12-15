@@ -38,6 +38,7 @@ export {
   createApnsActivityProvider,
   createApnsVoipProvider,
 } from "./calls/apns-voip-config.js";
+export { botModelQuestions } from "./calls/approvals/spoken-approval-judge.js";
 export {
   incomingCallThreadWhere,
   loadUserIncomingCalls,

@@ -43,6 +43,31 @@ message, expires after 30 minutes by default. The bot doesn't do that action and
 reply. `UNATTENDED_APPROVAL_EXPIRE_AFTER_MS` changes that window for the whole deployment (see
 [configuration](./self-host-configuration.md)); a card from a chat someone is in stays open until answered.
 
+## Approve by voice on a call
+
+Turn on **Approve by voice on calls** in **Settings → Approvals** to answer without looking at the
+screen during a call with a live voice provider (see [Voice and calls](./voice-and-calls.md)). It is
+off by default, and then a call only tells you that an approval is waiting.
+
+When it is on, the bot reads out who the action goes to and what it contains, and asks. Then:
+
+- A clear yes approves that one action, once. It never creates an **Always allow** rule.
+- A no turns it down. "Yes, but make it eight" turns it down too: the bot prepares the corrected
+  version and reads it out again.
+- An unclear answer, silence, a change of subject, talking over the reading or hanging up approves
+  nothing. The card keeps waiting in the chat.
+
+With several approvals waiting, the bot asks about one at a time. The card stays on the screen
+meanwhile, and whichever answer comes first counts. The chat shows when one was given by voice.
+
+Your bot's own model checks that the whole action was read out and what you meant. If it can't
+answer, nothing is approved.
+
+These are always decided on the screen: payments and purchases, passwords and other secrets,
+permission and sharing changes, bot instructions and routines, commands and your own computer,
+every action whose card has no **Always allow**, and anything too long to read out or that makes no
+sense when heard, such as links or code.
+
 ## Allow and Block lists
 
 Every **Always allow** choice is saved in **Settings → Approvals**. Switch any entry between

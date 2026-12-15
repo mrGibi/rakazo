@@ -202,6 +202,7 @@ export function SettingsSwitch({
   detail,
   value,
   disabled,
+  leading,
   onChange,
 }: {
   label: string;
@@ -209,6 +210,7 @@ export function SettingsSwitch({
   detail?: string;
   value: boolean;
   disabled?: boolean;
+  leading?: ReactNode;
   onChange: (value: boolean) => void;
 }) {
   const styles = useThemedStyles(createSettingsStyles);
@@ -226,6 +228,7 @@ export function SettingsSwitch({
   );
   return (
     <View style={[styles.row, stacked && styles.compactRow]}>
+      {leading}
       <View style={styles.titleColumn}>
         <Text style={styles.title}>{label}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}

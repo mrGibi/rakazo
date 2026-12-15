@@ -86,6 +86,23 @@ vi.mock("@rakazo/ui-web", async () => {
       );
     },
     SectionHeading: ({ children }: { children?: ReactNode }) => <h3>{children}</h3>,
+    Label: ({ children, ...props }: ComponentProps<"label">) => <span {...props}>{children}</span>,
+    Switch: ({
+      checked,
+      onCheckedChange,
+      ...props
+    }: ComponentProps<"button"> & {
+      checked: boolean;
+      onCheckedChange: (checked: boolean) => void;
+    }) => (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onCheckedChange(!checked)}
+        {...props}
+      />
+    ),
     toast: { error: toastError },
     Popover: Plain,
     PopoverTrigger: Trigger,
@@ -175,6 +192,40 @@ it("sets the mode, says what it does, and lists Auto only when an approval model
     await act(async () => root.unmount());
   } finally {
     container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("turns approving by voice on, and offers it only where the server does", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rpcMock.approvalRules.list.mockResolvedValue([]);
+  rpcMock.autoReview.get.mockResolvedValue({ ...settings, spokenApprovals: false });
+  rpcMock.autoReview.set.mockResolvedValue({ ...settings, spokenApprovals: true });
+  const offered = await render();
+  rpcMock.autoReview.get.mockResolvedValue(settings);
+  const without = await render();
+  const toggle = ({ container }: { container: HTMLElement }) =>
+    container.querySelector<HTMLButtonElement>('[role="switch"]');
+  try {
+    await vi.waitFor(() => expect(toggle(offered)?.getAttribute("aria-checked")).toBe("false"));
+    await act(async () => toggle(offered)?.click());
+    expect(rpcMock.autoReview.set).toHaveBeenLastCalledWith({
+      scope: "account",
+      spokenApprovals: true,
+    });
+    await vi.waitFor(() => expect(toggle(offered)?.getAttribute("aria-checked")).toBe("true"));
+
+    await vi.waitFor(() =>
+      expect(button(without.container, "Ask")?.getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(toggle(without)).toBeNull();
+    await act(async () => {
+      offered.root.unmount();
+      without.root.unmount();
+    });
+  } finally {
+    offered.container.remove();
+    without.container.remove();
     vi.unstubAllGlobals();
   }
 });

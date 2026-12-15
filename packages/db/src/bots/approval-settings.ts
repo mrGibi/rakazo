@@ -67,7 +67,11 @@ export async function currentBatchStandingApproval(
 }
 
 export type ApprovalRuleInput = { effect: string; matchKind: string; matchValue: string };
-export type AutoReviewPreference = { enabled: boolean; skipApprovals: boolean };
+export type AutoReviewPreference = {
+  enabled: boolean;
+  skipApprovals: boolean;
+  spokenApprovals: boolean;
+};
 
 /**
  * Approval rules and auto review are confirmations: the account's copy, or the Space's
@@ -292,7 +296,7 @@ export async function findAutoReviewPreference(
   scope: Scope,
   requested?: SettingsScope,
 ): Promise<AutoReviewPreference | null> {
-  const select = { enabled: true, skipApprovals: true } as const;
+  const select = { enabled: true, skipApprovals: true, spokenApprovals: true } as const;
   const target = await confirmationsTarget(prisma, scope, requested);
   const stored =
     target === "account"
@@ -308,7 +312,7 @@ export async function findAutoReviewPreference(
     stored?.skipApprovals &&
     !(await organizationPolicyForSpace(prisma, scope.spaceId)).allowNeverAsk
   )
-    return { enabled: false, skipApprovals: false };
+    return { ...stored, enabled: false, skipApprovals: false };
   return stored;
 }
 
@@ -329,6 +333,7 @@ export async function saveAutoReviewPreference(
   const create = {
     enabled: update.enabled ?? defaults.enabled,
     skipApprovals: update.skipApprovals ?? defaults.skipApprovals,
+    spokenApprovals: update.spokenApprovals ?? defaults.spokenApprovals,
   };
   if ((await approvalWriteTarget(prisma, scope, requested, expected)) === "account") {
     await lockAccountApprovals(prisma, scope);

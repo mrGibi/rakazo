@@ -81,6 +81,18 @@ export class LiveVoiceDelegations {
     this.reply = [];
   }
 
+  /** The caller's last words are dealt with, so a delegation does not hand them over again. */
+  settle(): void {
+    this.flush();
+    this.unasked = "";
+  }
+
+  /** Forgets them, since they reach the chat another way. */
+  drop(): void {
+    this.unrecorded = [];
+    this.unasked = "";
+  }
+
   end(): void {
     clearTimeout(this.goodbye);
     this.flush();

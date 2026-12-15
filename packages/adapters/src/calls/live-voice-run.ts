@@ -80,6 +80,8 @@ export class LiveVoiceRuns {
     /** The bot ended the call, with the goodbye it wrote; what it still does is for the chat. */
     private readonly hangUp: (callId: string, farewell: string) => void,
     private readonly callEnded: AbortSignal,
+    /** A run that waited for the user goes on or ended. */
+    private readonly noLongerAsks: (runId: string) => void = () => undefined,
   ) {
     callEnded.addEventListener("abort", () => this.stop(), { once: true });
   }
@@ -121,6 +123,11 @@ export class LiveVoiceRuns {
       return;
     }
     this.checkSoon();
+  }
+
+  /** What this run still says is no longer news to the caller. */
+  drop(runId: string): void {
+    this.runs.delete(runId);
   }
 
   private stop(): void {
@@ -221,9 +228,10 @@ export class LiveVoiceRuns {
 
   private async settle(row: RunRow, run: FollowedRun, started: RunRow[]): Promise<void> {
     const waiting = row.status === "waiting_input" || row.status === "waiting_takeover";
-    const asksAgain = waiting && !run.askedUser;
+    const askedBefore = run.askedUser;
     run.askedUser = waiting;
-    if (asksAgain) this.news(row.id, run, { kind: "needs_user" });
+    if (waiting && !askedBefore) this.news(row.id, run, { kind: "needs_user", runId: row.id });
+    if (!waiting && askedBefore) this.noLongerAsks(row.id);
     const ended = ["completed", "failed", "cancelled"].includes(row.status);
     const helper = row.trigger === BACKGROUND_HELPER_TRIGGER;
     for (const child of started) {

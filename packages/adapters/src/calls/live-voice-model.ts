@@ -74,24 +74,28 @@ export class LiveVoiceModel {
     this.give((session) => session.appendAudio(payload));
   }
 
-  instruct(text: string): void {
+  /** With `once`, another session is not told it again. */
+  instruct(text: string, once = false): void {
     this.give((session) => {
       this.muted = false;
-      this.unsaid.push({ text, marked: false });
+      if (!once) this.unsaid.push({ text, marked: false });
       session.instruct(text);
     });
   }
 
-  /** Answers a delegation or tool call; news its session cannot take is said another way. */
-  answer(callId: string, text: string, speak: boolean): void {
-    const news = LIVE_VOICE_TOOL_REPLIES.laterNews(text);
+  /**
+   * Answers a delegation or tool call; news its session cannot take is said another way. With
+   * `once` it is an instruction for this moment of the call rather than news.
+   */
+  answer(callId: string, text: string, speak: boolean, once = false): void {
+    const news = once ? text : LIVE_VOICE_TOOL_REPLIES.laterNews(text);
     if (this.session && this.answerable.has(callId)) {
-      if (speak) this.unsaid.push({ text: news, marked: this.session.delegates ?? false });
+      if (speak && !once) this.unsaid.push({ text: news, marked: this.session.delegates ?? false });
       // A tool call takes one answer, a delegation any number.
       if (!this.session.delegates) this.answerable.delete(callId);
       this.session.toolResult(callId, text, speak);
     } else if (speak) {
-      this.instruct(news);
+      this.instruct(news, once);
     }
   }
 

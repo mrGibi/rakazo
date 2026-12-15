@@ -7,7 +7,10 @@ import { act, createElement, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ApprovalModeRow } from "../../components/settings/approval-settings-rows";
+import {
+  ApprovalModeRow,
+  SpokenApprovalsRow,
+} from "../../components/settings/approval-settings-rows";
 import type { SettingsTarget } from "../query/settings-target";
 import { ACCOUNT_SETTINGS } from "../query/settings-target";
 import { useApprovalSettings } from "./approval-settings";
@@ -17,6 +20,7 @@ type Settings = {
   enabled: boolean;
   skipApprovals: boolean;
   checkerAvailable: boolean;
+  spokenApprovals?: boolean;
 };
 const state = vi.hoisted(() => ({
   rpc: vi.fn(),
@@ -85,6 +89,25 @@ vi.mock("@expo/ui/community/menu", () => ({
     ),
 }));
 vi.mock("../../components/settings/settings-group", () => ({
+  SettingsSwitch: ({
+    label,
+    value,
+    disabled,
+    onChange,
+  }: {
+    label: string;
+    value: boolean;
+    disabled?: boolean;
+    onChange: (value: boolean) => void;
+  }) =>
+    createElement("button", {
+      type: "button",
+      role: "switch",
+      "aria-label": label,
+      "aria-checked": value,
+      disabled,
+      onClick: () => onChange(!value),
+    }),
   SettingsRow: ({
     title,
     value,
@@ -164,6 +187,7 @@ function Harness({ target, enabled }: { target: SettingsTarget; enabled?: boolea
     "div",
     null,
     createElement(ApprovalModeRow, { approvals }),
+    createElement(SpokenApprovalsRow, { approvals }),
     createElement("output", null, approvals.ruleCount),
   );
 }
@@ -182,7 +206,8 @@ beforeEach(() => {
     .mockImplementation(async (proc: string, input?: Record<string, unknown>) => {
       if (proc === "autoReview/get") return state.settings;
       if (proc === "autoReview/set") {
-        state.settings = { ...state.settings, mode: input!.mode as string };
+        const { scope: _, ...change } = input!;
+        state.settings = { ...state.settings, ...change };
         return state.settings;
       }
       if (proc === "approvalRules/list") return state.rules;
@@ -318,6 +343,25 @@ it("drops a save that lands after the Space went back to following the account",
   expect(row()).toBe(
     "Approvals | Ask | Asks before sending, spending or changing anything in your apps.",
   );
+});
+
+it("turns approving by voice on without touching the mode, and back off when the save fails", async () => {
+  state.settings = { ...state.settings, spokenApprovals: false };
+  await render();
+  const toggle = () => container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  await act(async () => toggle().click());
+  expect(sets()).toEqual([["autoReview/set", { scope: "account", spokenApprovals: true }]]);
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(choices()).toEqual(["Never ask", "Ask*"]);
+
+  const base = state.rpc.getMockImplementation()!;
+  state.rpc.mockImplementation(async (proc: string, input?: Record<string, unknown>) => {
+    if (proc === "autoReview/set") throw new Error("offline");
+    return base(proc, input);
+  });
+  await act(async () => toggle().click());
+  expect(state.alert).toHaveBeenCalledWith("Could not save that preference", "Try again.");
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
 });
 
 it("tells screen readers the row is unavailable while loading or saving", async () => {

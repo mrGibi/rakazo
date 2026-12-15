@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import type {
+  AgentRuntime,
   JobPublisher,
   RealtimeFanout,
   RealtimeVoiceSession,
@@ -9,6 +10,7 @@ import type {
 import { VoiceAccountError } from "@rakazo/adapter-kit";
 import type { OpenedLiveVoice, UserDeviceGateway } from "@rakazo/adapters";
 import {
+  botModelQuestions,
   LiveVoiceBridge,
   resolveModelConnectionKey,
   VoiceProviderRefusedError,
@@ -278,6 +280,9 @@ export function apiLiveVoice(
     realtime: Pick<RealtimeFanout, "subscribe">;
     authenticate: (request: Request) => Promise<Actor | null>;
     trustedOrigin: (origin: string) => boolean;
+    /** Runs the bot's model for what a spoken approval needs to know. */
+    runtime: AgentRuntime;
+    resolveModel: Parameters<typeof botModelQuestions>[0]["resolveModel"];
   },
   fallback?: { handleUpgrade: UpgradeListener },
 ): { upgrade?: { handleUpgrade: UpgradeListener }; close: () => Promise<void> } {
@@ -296,6 +301,8 @@ export function apiLiveVoice(
     },
     assertCanSend: (actor, botId) => assertTeachingSendAllowed(deps.prisma, actor, botId),
     openRealtime: (actor, request, account) => openInAppRealtime(deps, actor, request, account),
+    approvalQuestions: (actor, botId, callEnded) =>
+      botModelQuestions(deps, actor, botId, callEnded),
   });
   return {
     upgrade: {

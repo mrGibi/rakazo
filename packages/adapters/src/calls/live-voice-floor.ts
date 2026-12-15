@@ -81,6 +81,16 @@ export class LiveVoiceFloor {
     return true;
   }
 
+  /** How long what the model has already sent goes on playing. */
+  get modelLeftMs(): number {
+    return Math.max(0, this.modelUntil - Date.now());
+  }
+
+  /** How long nobody has spoken; below zero while someone still does. */
+  get quietMs(): number {
+    return Date.now() - Math.max(this.callerUntil, this.catchUpUntil, this.modelUntil);
+  }
+
   /** Says it once it would not talk over anyone. */
   speak(waiting: Waiting): void {
     this.waiting.push(waiting);

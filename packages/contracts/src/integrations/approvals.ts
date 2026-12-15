@@ -74,5 +74,7 @@ export const ActionAutoReviewSettingsSchema = z.object({
   enabled: z.boolean(),
   checkerAvailable: z.boolean(),
   skipApprovals: z.boolean(),
+  /** Actions may be approved by voice on a live call; absent from servers without calls and from older ones. */
+  spokenApprovals: z.boolean().optional(),
 });
 export type ActionAutoReviewSettings = z.infer<typeof ActionAutoReviewSettingsSchema>;

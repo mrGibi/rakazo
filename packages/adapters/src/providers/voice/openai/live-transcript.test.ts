@@ -7,7 +7,7 @@ let transcript: LiveTranscript;
 beforeEach(() => {
   vi.useFakeTimers();
   lines = [];
-  transcript = new LiveTranscript((speaker, text, relayed) =>
+  transcript = new LiveTranscript(({ speaker, text, relayed }) =>
     lines.push(`${speaker}${relayed ? " (relayed)" : ""}: ${text}`),
   );
 });
@@ -132,6 +132,36 @@ it("lets the model finish its sentence before a result that arrives in the middl
     "agent: Patrzę, który to był dzień...",
     "agent (relayed): To był piątek.",
   ]);
+});
+
+it("says how far the model got when the caller spoke over the rest of its line", () => {
+  const talkedOver: (string | undefined)[] = [];
+  const listen = () => {
+    transcript = new LiveTranscript((line) => {
+      if (line.speaker === "party") talkedOver.push(line.talkedOver);
+    });
+  };
+  listen();
+  transcript.add("agent", "Do Ani.", 1_000);
+  transcript.add("party", "Tak.", 1_700);
+  transcript.add("agent", " Treść:", 1_900);
+  transcript.add("agent", " będę o osiemnastej.", 2_700);
+  transcript.finishAll();
+  // The model falls silent at once.
+  listen();
+  transcript.add("agent", "Do Ani. Treść:", 1_000);
+  transcript.add("party", "Stop.", 1_900);
+  transcript.add("agent", " bę", 2_100);
+  transcript.finishAll();
+  // It answers the caller, who spoke after its whole line.
+  listen();
+  say("agent", "Wysłać?");
+  vi.advanceTimersByTime(300);
+  say("party", "Tak.");
+  vi.advanceTimersByTime(600);
+  say("agent", "Jasne, już", " wysyłam", " to.");
+  transcript.finishAll();
+  expect(talkedOver).toEqual(["Do Ani.", undefined, undefined]);
 });
 
 it("drops background noise transcribed as punctuation", () => {

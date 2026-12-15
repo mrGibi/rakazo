@@ -25,6 +25,15 @@ import type { WebSocket } from "ws";
 import { WebSocketServer } from "ws";
 import type { UserDeviceGateway } from "../computers/host/user-device-protocol.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
+import {
+  decideSpokenAction,
+  loadSpokenAction,
+  spokenApprovalsAllowed,
+} from "./approvals/spoken-action.js";
+import type { AskModel } from "./approvals/spoken-approval-judge.js";
+import { SpokenApprovalJudge } from "./approvals/spoken-approval-judge.js";
+import { SpokenApprovals } from "./approvals/spoken-approvals.js";
+import { spokenChangeRequest } from "./approvals/spoken-approvals.prompt.js";
 import { LiveScreenDenied, liveScreenApprovalId, liveScreenSession } from "./live-screen.js";
 import {
   LIVE_VOICE_DELEGATION_REPLIES,
@@ -72,6 +81,8 @@ interface LiveVoiceBridgeDeps {
     /** Refused unless the user's voice settings still lead to this connection and model. */
     account?: string,
   ) => Promise<OpenedLiveVoice>;
+  /** Asks the bot's own model about a spoken approval. Without it approvals stay on the screen. */
+  approvalQuestions?: (actor: Actor, botId: string, callEnded: AbortSignal) => AskModel;
 }
 
 /** A call under way that its device can take back. */
@@ -315,6 +326,7 @@ export class LiveVoiceBridge {
     /** When the caller last said words, rather than made a sound. */
     let wordsAt = 0;
     let delegations: LiveVoiceDelegations | undefined;
+    let approvals: SpokenApprovals | undefined;
     const floor = new LiveVoiceFloor();
     /** Chat writes of the call, one after another so they keep the order of the conversation. */
     let transcriptChain = Promise.resolve();
@@ -370,6 +382,7 @@ export class LiveVoiceBridge {
       const providerClosed = closing && bestEffort("live-voice.close-provider", closing);
       closed = true;
       delegations?.end();
+      approvals?.end();
       floor.end();
       if (durationTimer) {
         clearTimeout(durationTimer);
@@ -408,15 +421,21 @@ export class LiveVoiceBridge {
           where: { id: actor.userId },
           select: { timezone: true },
         });
+        const spokenApprovals =
+          !params.screen &&
+          Boolean(this.deps.approvalQuestions) &&
+          (await spokenApprovalsAllowed(this.deps.prisma, actor));
         const prompt = {
           screen: params.screen,
           botName: bot.name,
           botInstructions: bot.instructions,
+          spokenApprovals,
         };
         const caller = { timeZone: user?.timezone, language: params.language };
         return {
           caller,
           bot,
+          spokenApprovals,
           threadId: target.threadId,
           voiceId: bot.voiceId || undefined,
           instructions: liveVoiceInstructions(prompt),
@@ -506,11 +525,12 @@ export class LiveVoiceBridge {
             answer(callId, text, false);
             return;
           }
-          floor.speak({
-            say: () => answer(callId, text, true),
-            unprompted: !repliesToCaller(news),
-            stillTrue,
-          });
+          const unprompted = !repliesToCaller(news);
+          const tell = () =>
+            floor.speak({ say: () => answer(callId, text, true), unprompted, stillTrue });
+          if (!approvals) tell();
+          else if (news.kind === "needs_user") approvals.ask(callId, news.runId, tell);
+          else approvals.news(!unprompted, tell);
         },
         (callId, farewell) => {
           const stillTrue = () => true;
@@ -521,18 +541,22 @@ export class LiveVoiceBridge {
           hangUpAfterWords(stillTrue);
         },
         controller.signal,
+        (runId) => approvals?.settled(runId),
       );
       let sendingWords = 0;
 
       /** Sends words to the bot after the lines already said, and follows the work on them. */
-      const handOver = async (callId: string, words: string) => {
+      const handOver = async (callId: string, words: string, correction = false) => {
         sendingWords += 1;
         device.send({ type: "phase", phase: "thinking" });
         try {
           const sending = transcriptChain.then(async () => {
             const refused = await refusal();
             if (refused) return { refused };
-            return this.sendToBot(actor, setup.bot.id, setup.threadId, params.callId, words);
+            return this.sendToBot(actor, setup.bot.id, setup.threadId, params.callId, {
+              words,
+              correction,
+            });
           });
           transcriptChain = bestEffort("live-voice.send-words", sending).then(() => undefined);
           const sent = await sending;
@@ -565,6 +589,43 @@ export class LiveVoiceBridge {
         hangUp: () => void cleanup(),
         hangUpAfterWords,
       });
+
+      const { threadId } = setup;
+      if (setup.spokenApprovals && this.deps.approvalQuestions) {
+        const { signal } = controller;
+        approvals = new SpokenApprovals({
+          judge: new SpokenApprovalJudge(this.deps.approvalQuestions(actor, setup.bot.id, signal)),
+          floor,
+          load: (runId) =>
+            runAsTenant(actor, () =>
+              loadSpokenAction(this.deps.prisma, { spaceId: actor.spaceId, threadId, runId }),
+            ),
+          decide: async (action, allow) =>
+            (await refusal())
+              ? "refused"
+              : runAsTenant(actor, () =>
+                  decideSpokenAction(this.deps, actor, threadId, action, allow),
+                ),
+          tell: (callId, text, speak) => model?.answer(callId, text, speak, true),
+          settleWords: () => delegations?.settle(),
+          change: async (callId, action, words) => {
+            if (delegations) {
+              // The correction refers to what was read out, which is in the chat only as a card.
+              persistTranscript("bot", action.text);
+              delegations.drop();
+            }
+            runs.drop(action.runId);
+            await handOver(callId, words, true);
+          },
+          unanswered: () => sendingWords > 0 || runs.unanswered,
+        });
+      }
+
+      const takeDelegation = async (callId: string) => {
+        // Nothing to wait for is the usual case, and the words go to the bot at once.
+        const reply = approvals?.take(callId);
+        if (!reply || !(await reply)) await delegations?.take(callId);
+      };
 
       const handleBotTool = async (event: Extract<RealtimeVoiceEvent, { type: "tool_call" }>) => {
         const { callId: toolCallId, name, currentResponse, signal } = event;
@@ -601,6 +662,7 @@ export class LiveVoiceBridge {
           return;
         }
 
+        if (await approvals?.take(toolCallId)) return;
         await handOver(toolCallId, requestText);
       };
 
@@ -617,11 +679,13 @@ export class LiveVoiceBridge {
           case "speech_started":
             screen?.begin();
             hasUserSpoken = true;
+            approvals?.speaking();
             floor.callerStarted();
             device.send({ type: "speech_started" });
             return;
           case "party_speaking":
             wordsAt = Date.now();
+            approvals?.speaking();
             floor.callerSpoke();
             if (floor.stopReplay()) device.send({ type: "speech_started" });
             delegations?.speaking();
@@ -643,13 +707,15 @@ export class LiveVoiceBridge {
             if (!delegations) persistTranscript(speaker, event.text);
             else if (speaker === "user") delegations.heard(event.text);
             else delegations.said(event.text, event.relayed ?? false);
+            if (speaker === "user") approvals?.heard(event.text, event.talkedOver);
+            else approvals?.said(event.text);
             return;
           }
           case "delegation":
             // Half a sentence is no request: the rest comes when the device is back.
             device.whenHeardOut(() => {
               if (!closed && delegations) {
-                void bestEffort("live-voice.delegation", delegations.take(event.callId));
+                void bestEffort("live-voice.delegation", takeDelegation(event.callId));
               }
             });
             return;
@@ -816,7 +882,7 @@ export class LiveVoiceBridge {
     botId: string,
     threadId: string,
     callId: string,
-    text: string,
+    { words: text, correction }: { words: string; correction: boolean },
   ) {
     const sent = await runAsTenant(actor, () =>
       this.deps.events.sendUserMessage({
@@ -826,7 +892,9 @@ export class LiveVoiceBridge {
         userId: actor.userId,
         authorUserId: actor.userId,
         blocks: [{ kind: "text", text }],
-        prompt: text,
+        prompt: correction ? spokenChangeRequest(text) : text,
+        // The run whose action was turned down may not propose it again.
+        allowParallelRun: correction,
         trigger: "user",
         clientNonce: callClientNonce(callId, { live: true }),
       }),

@@ -506,6 +506,7 @@ export const integrationsRpc = {
           mode: ApprovalModeSchema.optional(),
           enabled: z.boolean().optional(),
           skipApprovals: z.boolean().optional(),
+          spokenApprovals: z.boolean().optional(),
         }),
       )
       .output(ActionAutoReviewSettingsSchema),

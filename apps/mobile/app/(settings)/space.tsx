@@ -11,6 +11,7 @@ import { NativeSwitch } from "../../components/native/native-switch";
 import {
   ApprovalModeRow,
   ApprovalRulesRow,
+  SpokenApprovalsRow,
 } from "../../components/settings/approval-settings-rows";
 import { SettingsGroup, SettingsRow } from "../../components/settings/settings-group";
 import { SettingsScreen } from "../../components/settings/settings-screen";
@@ -206,6 +207,9 @@ export default function SpaceSettings() {
       {overrides?.includes("confirmations") ? (
         <SettingsGroup>
           <ApprovalModeRow key="approvals" approvals={approvals} disabled={pending} />
+          {approvals.settings?.spokenApprovals === undefined ? null : (
+            <SpokenApprovalsRow key="spoken-approvals" approvals={approvals} disabled={pending} />
+          )}
           {approvals.ruleCount ? (
             <ApprovalRulesRow
               key="approval-rules"

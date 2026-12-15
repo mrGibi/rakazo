@@ -16,7 +16,11 @@ import {
 } from "@rakazo/db";
 import type { RouterDeps } from "../router.js";
 
-export const defaultAutoReviewPreference = { enabled: true, skipApprovals: false };
+export const defaultAutoReviewPreference = {
+  enabled: true,
+  skipApprovals: false,
+  spokenApprovals: false,
+};
 
 export async function loadAutoReviewSettings(
   deps: RouterDeps,
@@ -35,7 +39,12 @@ export async function loadAutoReviewSettings(
     findAutoReviewPreference(deps.prisma, actor, scope),
   ]);
   const stored = preference ?? defaultAutoReviewPreference;
-  const settings = { ...stored, mode: approvalModeFromPreference(stored) };
+  const settings = {
+    ...stored,
+    mode: approvalModeFromPreference(stored),
+    // Offered only where calls are.
+    spokenApprovals: deps.env?.phoneCallsEnabled ? stored.spokenApprovals : undefined,
+  };
   const deploymentChecker = role.primarySource === "deployment" ? role.primary : null;
   const memberChoices = [
     ...(deploymentChecker || !role.primary ? [] : [role.primary]),
