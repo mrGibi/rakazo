@@ -111,7 +111,7 @@ async function ask(id: string, action: SpokenAction | undefined = mail(id)) {
 /** The caller has been quiet for long enough to bring something up. */
 const lull = () => vi.advanceTimersByTimeAsync(4_000);
 async function hear(text: string, talkedOver?: string) {
-  approvals.speaking();
+  approvals.speaking(false);
   floor.callerSpoke();
   approvals.heard(text, talkedOver);
   floor.callerFinished();
@@ -170,17 +170,37 @@ describe("consent", () => {
     expect(decided).toEqual(["allow effect-1"]);
   });
 
+  it.each([
+    ["in the middle of a sentence", "Potrzebuję zgody. Email from Gmail"],
+    ["between two sentences", undefined],
+  ])("takes the yes to a reading that went on after an early one %s", async (_, talkedOver) => {
+    const [beginning, rest] = reading(mail("1")).split(" będę ");
+    floor.modelSpoke(Buffer.alloc(48_000).toString("base64"));
+    approvals.said(beginning!);
+    await hear("Tak, wyślij.", talkedOver);
+    expect(decided).toEqual([]);
+    await lull();
+    approvals.said(`będę ${rest}`);
+    expect(decided).toEqual([]);
+    await hear("Tak, wyślij.");
+    expect(decided).toEqual(["allow effect-1"]);
+  });
+
   it("does not count a yes that cut the reading short", async () => {
     for (let second = 0; second < 20; second += 1)
       floor.modelSpoke(Buffer.alloc(48_000).toString("base64"));
     approvals.said(reading(mail("1")));
-    approvals.speaking();
+    approvals.speaking(true);
     floor.callerStarted();
     approvals.heard("Tak, wyślij.");
     floor.callerFinished();
     await vi.advanceTimersByTimeAsync(50);
     expect(decided).toEqual([]);
     expect(readOuts()).toHaveLength(2);
+    // Its text was sent whole, but the caller never heard the rest.
+    approvals.said("Przeczytam jeszcze raz.");
+    await hear("Tak, wyślij.");
+    expect(decided).toEqual([]);
   });
 
   it("turns it down on a no", async () => {
@@ -208,7 +228,7 @@ describe("consent", () => {
   it("waits for the rest of a sentence that began with yes", async () => {
     approvals.said(reading(mail("1")));
     approvals.heard("Tak,");
-    approvals.speaking();
+    approvals.speaking(false);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(decided).toEqual([]);
     approvals.heard("ale napisz, że o siódmej.");
@@ -294,7 +314,7 @@ describe("consent", () => {
 
   it("keeps a yes from becoming a new request, however late it is transcribed", async () => {
     approvals.said(reading(mail("1")));
-    approvals.speaking();
+    approvals.speaking(false);
     const taken = approvals.take("tool-1");
     await vi.advanceTimersByTimeAsync(1_000);
     approvals.heard("Tak, wyślij.");

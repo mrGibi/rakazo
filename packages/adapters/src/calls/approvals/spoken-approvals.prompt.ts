@@ -27,7 +27,7 @@ export const SPOKEN_APPROVAL_POLICY = {
 
 /** Server-written, so it may stand beside the user's own words in what the bot is asked to do. */
 export function spokenChangeRequest(words: string): string {
-  return `${words}\n\n(The user said this on a call, about the action that was just read out to them. They turned that version down. Prepare the corrected version; they want to hear it and approve it before it is done.)`;
+  return `${words}\n\n(The user said this on a call, about the action that was just read out to them. They turned that version down. Call the tool again now with their correction. They want to approve the corrected version before it is done, but do not ask them yourself: the approval request your call opens is read out to them.)`;
 }
 
 const DATA_RULE =
@@ -54,7 +54,7 @@ export const HEARD_WHOLE_INSTRUCTIONS = `A voice assistant had to read an action
 complete: the user heard who or what the action goes to, every value, and any title or message in full and in the same words.
 incomplete: any of that is missing, cut off, shortened, summarized, translated or different.
 
-These do not matter: what else the assistant said, the order, names of fields and of the tool said in another language, the way numbers, dates and addresses are spoken, small transcription slips, and leaving out technical IDs, empty values and plain yes or no options that change nothing for the recipient. If unsure, answer incomplete. ${DATA_RULE}
+These do not matter: what else the assistant said, the order, names of fields and of the tool said in another language, the way numbers, dates, times and addresses are spoken, small transcription slips, and leaving out technical IDs, time zone offsets, seconds, empty values and plain yes or no options that change nothing for the recipient. If unsure, answer incomplete. ${DATA_RULE}
 
 Words: complete, incomplete`;
 

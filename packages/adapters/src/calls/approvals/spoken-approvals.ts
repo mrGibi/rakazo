@@ -125,9 +125,11 @@ export class SpokenApprovals {
     this.watchSilence(current);
   }
 
-  speaking(): void {
+  /** With `cutsOff`, what the model has sent but not yet played is dropped. */
+  speaking(cutsOff: boolean): void {
     const { current } = this;
     if (
+      cutsOff &&
       !this.talking &&
       current?.stage === "reading" &&
       this.host.floor.modelLeftMs > TALKED_OVER_MS
@@ -205,14 +207,15 @@ export class SpokenApprovals {
     this.read(approval, true);
   }
 
-  private read(approval: Approval, unprompted: boolean): void {
+  /** With `goesOn`, what was read before still counts. */
+  private read(approval: Approval, unprompted: boolean, goesOn = false): void {
     this.host.floor.speak({
       unprompted,
       stillTrue: () => this.current === approval,
       say: () => {
         approval.stage = "reading";
         approval.readings += 1;
-        approval.lines = [];
+        if (!goesOn) approval.lines = [];
         approval.heardUntil = undefined;
         approval.cutShort = false;
         approval.heardWhole = false;
@@ -297,7 +300,8 @@ export class SpokenApprovals {
         this.read(approval, false);
         break;
       case "missed":
-        if (approval.readings < MAX_READINGS) this.read(approval, false);
+        // A model that was not cut off often reads on to the end instead of starting again.
+        if (approval.readings < MAX_READINGS) this.read(approval, false, !approval.cutShort);
         else this.leaveOnScreen(approval);
         break;
       case "unheard":

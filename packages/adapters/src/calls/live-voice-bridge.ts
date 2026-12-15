@@ -679,13 +679,13 @@ export class LiveVoiceBridge {
           case "speech_started":
             screen?.begin();
             hasUserSpoken = true;
-            approvals?.speaking();
+            approvals?.speaking(true);
             floor.callerStarted();
             device.send({ type: "speech_started" });
             return;
           case "party_speaking":
             wordsAt = Date.now();
-            approvals?.speaking();
+            approvals?.speaking(false);
             floor.callerSpoke();
             if (floor.stopReplay()) device.send({ type: "speech_started" });
             delegations?.speaking();
