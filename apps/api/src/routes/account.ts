@@ -1,28 +1,16 @@
 import { ORPCError } from "@orpc/server";
-import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import {
   changeUserTimezone,
   createReleaseFreshness,
   credentialProviderOriginsFor,
   deviceWorkScope,
-  effectiveModelRole,
-  hasHostedModelCredits,
   incomingCallThreadWhere,
-  isAutoReviewCheckerConfigured,
-  mainProviderReviewModel,
   meetingCalendarScope,
   nativeCalendarScope,
   PushSessionEndedError,
   settleCallRequest,
-  validateCreditOfferingChoice,
 } from "@rakazo/adapters";
-import type {
-  ActionApprovalRule,
-  Actor,
-  Me,
-  SettingsScope,
-  SpaceChangeKind,
-} from "@rakazo/contracts";
+import type { ActionApprovalRule, Actor, Me, SpaceChangeKind } from "@rakazo/contracts";
 import { toggleStoredLab } from "@rakazo/contracts";
 import {
   abortableDelay,
@@ -40,9 +28,6 @@ import {
   auditLogScope,
   commitBotUpdate,
   deploymentModelChangesScope,
-  findAutoReviewPreference,
-  findModelCredential,
-  findModelCredentialById,
   integrationInventoryScope,
   isRecordNotFound,
   listApprovalRules,
@@ -100,6 +85,7 @@ import {
 } from "../models/model-connect-analytics.js";
 import type { RouterDeps } from "../router.js";
 import { updaterRoutes } from "../updater/updater-routes.js";
+import { defaultAutoReviewPreference, loadAutoReviewSettings } from "./auto-review-settings.js";
 import type { RouterContext } from "./context.js";
 import {
   HEARTBEAT,
@@ -109,8 +95,6 @@ import {
   userChanges,
   withHeartbeats,
 } from "./shared.js";
-
-const defaultAutoReviewPreference = { enabled: true, skipApprovals: false };
 
 export function accountRoutes(ctx: RouterContext) {
   const { deps, os, authed } = ctx;
@@ -872,102 +856,6 @@ function approvalRuleDto(row: {
     matchValue: row.matchValue,
     createdAt: row.createdAt.toISOString(),
   };
-}
-
-async function loadAutoReviewSettings(deps: RouterDeps, actor: Actor, scope?: SettingsScope) {
-  const [role, preference] = await Promise.all([
-    // The account page judges the account's approval model; a Space, the one that applies there.
-    effectiveModelRole(
-      deps.prisma,
-      actor,
-      "approval",
-      { env: process.env, includedApproval: deps.billing?.modelCreditsEnabled === true },
-      scope === "account" ? "account" : undefined,
-    ),
-    findAutoReviewPreference(deps.prisma, actor, scope),
-  ]);
-  const stored = preference ?? defaultAutoReviewPreference;
-  const settings = { ...stored, mode: approvalModeFromPreference(stored) };
-  const deploymentChecker = role.primarySource === "deployment" ? role.primary : null;
-  const memberChoices = [
-    ...(deploymentChecker || !role.primary ? [] : [role.primary]),
-    ...role.backups,
-  ];
-  const environmentAvailable = isAutoReviewCheckerConfigured({
-    env: process.env,
-    checker: deploymentChecker
-      ? { provider: deploymentChecker.provider, model: deploymentChecker.modelId }
-      : undefined,
-  });
-  // Without a member's own reviewer, runs check with the small model of their main provider.
-  const mainProviderReviewerAvailable = async () =>
-    role.primarySource !== "member" &&
-    Boolean(
-      await mainProviderReviewModel(
-        { prisma: deps.prisma, secretStore: deps.secrets },
-        actor,
-        scope === "account" ? "account" : undefined,
-      ).catch((error: unknown) => {
-        if (error instanceof SecretStoreUnavailableError) return null;
-        throw error;
-      }),
-    );
-  if (memberChoices.length === 0) {
-    // The deployment's checker runs on its own configuration or on the member's key for it.
-    const requiredUserProvider =
-      environmentAvailable || deploymentChecker?.provider === "scripted"
-        ? null
-        : deploymentChecker?.provider;
-    const credential = requiredUserProvider
-      ? await deps.prisma.userModelCredential.findFirst({
-          where: {
-            ...personalModelIn(actor),
-            provider: requiredUserProvider,
-          },
-          select: { id: true },
-        })
-      : null;
-    return {
-      ...settings,
-      checkerAvailable:
-        environmentAvailable || Boolean(credential) || (await mainProviderReviewerAvailable()),
-    };
-  }
-  const connections = await Promise.all(
-    memberChoices.map((choice) =>
-      choice.credentialId
-        ? findModelCredentialById(deps.prisma, actor, choice.credentialId)
-        : findModelCredential(deps.prisma, actor, choice.provider, choice.modelId),
-    ),
-  );
-  const checkerAvailable =
-    connections.some(Boolean) ||
-    (
-      await Promise.all(
-        memberChoices.map((choice) =>
-          choice.creditOfferingId
-            ? validateCreditOfferingChoice(
-                deps.prisma,
-                deps.secrets,
-                actor,
-                choice.provider,
-                choice.modelId,
-                choice.creditOfferingId,
-              )
-            : false,
-        ),
-      )
-    ).some(Boolean) ||
-    (deploymentChecker !== null && environmentAvailable) ||
-    (
-      await Promise.all(
-        [...new Set(memberChoices.map((choice) => choice.provider))].map((provider) =>
-          hasHostedModelCredits(deps.prisma, actor, provider),
-        ),
-      )
-    ).some(Boolean) ||
-    (await mainProviderReviewerAvailable());
-  return { ...settings, checkerAvailable };
 }
 
 function requireBilling(deps: RouterDeps): BillingService {
