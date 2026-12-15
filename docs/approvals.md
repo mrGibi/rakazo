@@ -61,7 +61,8 @@ With several approvals waiting, the bot asks about one at a time. The card stays
 meanwhile, and whichever answer comes first counts. The chat shows when one was given by voice.
 
 Your bot's own model checks that the whole action was read out and what you meant. If it can't
-answer, nothing is approved.
+answer, nothing is approved. It does not recognize who is speaking, so a yes from a passenger or
+someone next to you counts as yours.
 
 These are always decided on the screen: payments and purchases, passwords and other secrets,
 permission and sharing changes, bot instructions and routines, commands and your own computer,
