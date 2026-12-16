@@ -53,8 +53,11 @@ export class LiveVoiceModel {
   private muted = false;
   private mutedSpeechAt = 0;
   private callerSpoke = false;
-  /** What the model was given to say and has not said; `marked` when it marks that line. */
-  private unsaid: { text: string; marked: boolean }[] = [];
+  /**
+   * What the model was given to say and has not said; `marked` when it marks that line, and
+   * `result` when it does not although the line reads a result.
+   */
+  private unsaid: { text: string; marked: boolean; result?: boolean }[] = [];
 
   constructor(private readonly host: LiveVoiceModelHost) {}
 
@@ -77,27 +80,31 @@ export class LiveVoiceModel {
   }
 
   /** With `once`, another session is not told it again. */
-  instruct(text: string, once = false): void {
+  instruct(text: string, once = false, result = false): void {
     this.give((session) => {
       this.muted = false;
-      if (!once) this.unsaid.push({ text, marked: false });
+      if (!once) this.unsaid.push({ text, marked: false, result });
       session.instruct(text);
     });
   }
 
   /**
-   * Answers a delegation or tool call; news its session cannot take is said another way. With
+   * Answers a delegation or tool call; news its session cannot take is said another way, and
+   * under its latest delegation if it has any, so that the line is known to read a result. With
    * `once` it is an instruction for this moment of the call rather than news.
    */
   answer(callId: string, text: string, speak: boolean, once = false): void {
     const news = once ? text : LIVE_VOICE_TOOL_REPLIES.laterNews(text);
-    if (this.session && this.answerable.has(callId)) {
-      if (speak && !once) this.unsaid.push({ text: news, marked: this.session.delegates ?? false });
+    const { session } = this;
+    const latest = speak && session?.delegates ? [...this.answerable].at(-1) : undefined;
+    const target = this.answerable.has(callId) ? callId : latest;
+    if (session && target !== undefined) {
+      if (speak && !once) this.unsaid.push({ text: news, marked: session.delegates ?? false });
       // A tool call takes one answer, a delegation any number.
-      if (!this.session.delegates) this.answerable.delete(callId);
-      this.session.toolResult(callId, text, speak);
+      if (!session.delegates) this.answerable.delete(target);
+      session.toolResult(target, text, speak);
     } else if (speak) {
-      this.instruct(news, once);
+      this.instruct(news, once, true);
     }
   }
 
@@ -146,7 +153,12 @@ export class LiveVoiceModel {
       this.note(`${event.speaker === "party" ? "User" : "You"}: ${event.text}`);
       this.lastSpeaker = event.speaker;
       if (event.speaker === "agent") {
-        this.unsaid = this.unsaid.filter(({ marked }) => marked && !event.relayed);
+        const { relayed } = event;
+        // The bot has written it in the chat itself, as with every result a delegation reads.
+        if (this.session?.delegates && this.unsaid.some(({ result }) => result)) {
+          event = { ...event, relayed: true };
+        }
+        this.unsaid = this.unsaid.filter(({ marked }) => marked && !relayed);
       }
     } else if (event.type === "delegation" || event.type === "tool_call") {
       this.answerable.add(event.callId);
@@ -190,7 +202,9 @@ export class LiveVoiceModel {
     this.answerable.clear();
     this.muted = this.lastSpeaker === "agent";
     this.callerSpoke = false;
-    for (const { text } of this.unsaid.splice(0)) this.instruct(text);
+    for (const { text, marked, result } of this.unsaid.splice(0)) {
+      this.instruct(text, false, marked || result);
+    }
     this.host.renewing();
     getLogger().warn("live voice session broke off; opening another");
     // It settles what the broken session cost.

@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { deferred } from "@rakazo/core/test-async";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIVE_VOICE_DELEGATION_REPLIES } from "./live-voice.prompt.js";
 import { LiveVoiceDelegations } from "./live-voice-delegations.js";
 
@@ -9,9 +10,18 @@ class FakeBot {
   busy = false;
 
   record = (speaker: "user" | "bot", text: string) => void this.chat.push(`${speaker}: ${text}`);
-  send = async (callId: string, words: string) => {
+  send = async (callId: string, words: string, earlier: string) => {
     this.chat.push(`user -> bot (${callId}): ${words}`);
+    if (earlier) this.chat.push(`(with: ${earlier})`);
     this.busy = true;
+  };
+  whenQuiet = (stillTrue: () => boolean, then: () => void) => void (stillTrue() && then());
+  /** The lines of each question, and what it is answered with. */
+  readonly questions: string[][] = [];
+  needed: Promise<boolean> = Promise.resolve(false);
+  needsWork = (lines: string[]) => {
+    this.questions.push(lines);
+    return this.needed;
   };
   underWay = () => this.busy;
   answer = (callId: string, text: string, speak: boolean) =>
@@ -83,10 +93,10 @@ it("writes words once when the model nods before it delegates them", async () =>
   expect(bot.chat).toEqual(["user -> bot (d1): Znajdź mi ekspres do kawy.", "bot: Mm-hmm."]);
 });
 
-it("writes small talk in order soon after the model answered it", () => {
+it("writes small talk in order soon after the model answered it", async () => {
   call.heard("Dzień dobry.");
   call.said("Dzień dobry!", false);
-  vi.advanceTimersByTime(5_000);
+  await vi.advanceTimersByTimeAsync(5_000);
   expect(bot.chat).toEqual(["user: Dzień dobry.", "bot: Dzień dobry!"]);
 
   call.heard("Co słychać?");
@@ -156,4 +166,94 @@ it("keeps the last words when the call ends", async () => {
   call.heard("Albo nie, rozłączam się.");
   call.end();
   expect(bot.chat.at(-1)).toBe("user: Albo nie, rozłączam się.");
+});
+
+describe("words the model answered and did not delegate", () => {
+  /** The caller changes their mind; the model only says that it is on it. */
+  const promised = async () => {
+    call.heard("Nie Toruń, tylko Bydgoszcz.");
+    call.said("Jasne, już sprawdzam.", false);
+    await vi.advanceTimersByTimeAsync(5_000);
+  };
+  const sent = () => bot.chat.filter((line) => line.startsWith("user"));
+
+  it("hands them over once when they need work, however late the model delegates them", async () => {
+    bot.needed = Promise.resolve(true);
+    await promised();
+    expect(bot.questions).toEqual([
+      ["User: Nie Toruń, tylko Bydgoszcz.", "Assistant: Jasne, już sprawdzam."],
+    ]);
+    await call.take("d1");
+    expect(bot.chat).toEqual([
+      expect.stringMatching(/^user -> bot \(.+\): Nie Toruń, tylko Bydgoszcz\.$/),
+      "bot: Jasne, już sprawdzam.",
+    ]);
+    expect(bot.answers).toEqual([
+      { callId: "d1", text: LIVE_VOICE_DELEGATION_REPLIES.alreadyWorking, speak: false },
+    ]);
+  });
+
+  it("looks at them too when the promise came along with the result of other work", async () => {
+    bot.needed = Promise.resolve(true);
+    call.heard("Nie Toruń, tylko Bydgoszcz.");
+    call.said("Toruń ma dwieście tysięcy mieszkańców. Już sprawdzam Bydgoszcz.", true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sent()).toEqual([expect.stringContaining("-> bot")]);
+  });
+
+  it("asks once about words that need no work and leaves them in the chat", async () => {
+    await promised();
+    call.said("Coś jeszcze?", false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bot.questions).toHaveLength(1);
+    expect(bot.chat).toEqual([
+      "user: Nie Toruń, tylko Bydgoszcz.",
+      "bot: Jasne, już sprawdzam.",
+      "bot: Coś jeszcze?",
+    ]);
+  });
+
+  it("leaves them to the model when it delegates them during the question", async () => {
+    const answer = deferred<boolean>();
+    bot.needed = answer.promise;
+    await promised();
+    await call.take("d1");
+    answer.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent()).toEqual(["user -> bot (d1): Nie Toruń, tylko Bydgoszcz."]);
+  });
+
+  it("asks again with what the caller adds during the question", async () => {
+    const answer = deferred<boolean>();
+    bot.needed = answer.promise;
+    await promised();
+    call.heard("Dzięki.");
+    answer.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent()).toEqual(["user: Nie Toruń, tylko Bydgoszcz."]);
+
+    call.said("Nie ma za co.", false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(bot.questions[1]).toEqual([
+      "User: Nie Toruń, tylko Bydgoszcz.",
+      "Assistant: Jasne, już sprawdzam.",
+      "User: Dzięki.",
+      "Assistant: Nie ma za co.",
+    ]);
+    expect(bot.chat.slice(2)).toEqual([
+      expect.stringMatching(/^user -> bot \(.+\): Dzięki\.$/),
+      "(with: Nie Toruń, tylko Bydgoszcz.)",
+      "bot: Nie ma za co.",
+    ]);
+  });
+
+  it("hands nothing over once the call is ending", async () => {
+    const answer = deferred<boolean>();
+    bot.needed = answer.promise;
+    await promised();
+    call.end();
+    answer.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent()).toEqual(["user: Nie Toruń, tylko Bydgoszcz."]);
+  });
 });

@@ -96,6 +96,11 @@ export class LiveVoiceRuns {
     return this.words.size > 0;
   }
 
+  /** What the caller said that the work under way answers. */
+  get requests(): string[] {
+    return [...new Set([...this.runs.values()].flatMap((run) => run.request))];
+  }
+
   async follow(sent: LiveVoiceWords): Promise<void> {
     if (this.callEnded.aborted) return;
     for (const earlier of this.words.values()) {

@@ -33,7 +33,7 @@ import {
 import type { AskModel } from "./approvals/spoken-approval-judge.js";
 import { SpokenApprovalJudge } from "./approvals/spoken-approval-judge.js";
 import { SpokenApprovals } from "./approvals/spoken-approvals.js";
-import { spokenChangeRequest } from "./approvals/spoken-approvals.prompt.js";
+import { judgedText, spokenChangeRequest } from "./approvals/spoken-approvals.prompt.js";
 import { LiveScreenDenied, liveScreenApprovalId, liveScreenSession } from "./live-screen.js";
 import {
   LIVE_VOICE_DELEGATION_REPLIES,
@@ -42,6 +42,7 @@ import {
   liveVoiceDelegationInstructions,
   liveVoiceInstructions,
   SCREEN_REPLIES,
+  UNHANDLED_WORK_INSTRUCTIONS,
 } from "./live-voice.prompt.js";
 import { LIVE_SCREEN_TOOL, LIVE_VOICE_TOOLS } from "./live-voice.tool-definition.js";
 import { LiveVoiceDelegations } from "./live-voice-delegations.js";
@@ -81,8 +82,11 @@ interface LiveVoiceBridgeDeps {
     /** Refused unless the user's voice settings still lead to this connection and model. */
     account?: string,
   ) => Promise<OpenedLiveVoice>;
-  /** Asks the bot's own model about a spoken approval. Without it approvals stay on the screen. */
-  approvalQuestions?: (actor: Actor, botId: string, callEnded: AbortSignal) => AskModel;
+  /**
+   * Asks the bot's own model what a spoken approval needs to know, and whether words the live
+   * model did not hand over need work. Without it approvals stay on the screen.
+   */
+  modelQuestions?: (actor: Actor, botId: string, callEnded: AbortSignal) => AskModel;
 }
 
 /** A call under way that its device can take back. */
@@ -425,7 +429,7 @@ export class LiveVoiceBridge {
         });
         const spokenApprovals =
           !params.screen &&
-          Boolean(this.deps.approvalQuestions) &&
+          Boolean(this.deps.modelQuestions) &&
           (await spokenApprovalsAllowed(this.deps.prisma, actor));
         const prompt = {
           screen: params.screen,
@@ -550,7 +554,11 @@ export class LiveVoiceBridge {
       let sendingWords = 0;
 
       /** Sends words to the bot after the lines already said, and follows the work on them. */
-      const handOver = async (callId: string, words: string, correction = false) => {
+      const handOver = async (
+        callId: string,
+        words: string,
+        { correction = false, earlier = "" } = {},
+      ) => {
         sendingWords += 1;
         device.send({ type: "phase", phase: "thinking" });
         try {
@@ -559,6 +567,7 @@ export class LiveVoiceBridge {
             if (refused) return { refused };
             return this.sendToBot(actor, setup.bot.id, setup.threadId, params.callId, {
               words,
+              earlier,
               correction,
             });
           });
@@ -568,7 +577,8 @@ export class LiveVoiceBridge {
             await cleanup(sent.refused);
           } else if (sent.runId) {
             const { messageId, runId, taskId } = sent;
-            await runs.follow({ callId, text: words, messageId, runId, joined: !taskId });
+            const text = `${earlier} ${words}`.trim();
+            await runs.follow({ callId, text, messageId, runId, joined: !taskId });
           } else {
             answer(callId, liveVoiceNewsText({ kind: "queued" }), true);
           }
@@ -580,9 +590,20 @@ export class LiveVoiceBridge {
         }
       };
 
+      const ask = this.deps.modelQuestions?.(actor, setup.bot.id, controller.signal);
       const delegated = new LiveVoiceDelegations({
         record: persistTranscript,
-        send: handOver,
+        send: (callId, words, earlier) => handOver(callId, words, { earlier }),
+        whenQuiet: (stillTrue, then) => floor.speak({ say: then, unprompted: true, stillTrue }),
+        needsWork: async (lines) => {
+          // Their words may be the answer to an action that waits for it.
+          if (!ask || approvals?.active) return false;
+          const text = judgedText({
+            conversation: lines.join("\n"),
+            in_progress: runs.requests.join("\n"),
+          });
+          return (await ask(UNHANDLED_WORK_INSTRUCTIONS, text, ["work", "none"])) === "work";
+        },
         underWay: () => sendingWords > 0 || runs.working,
         answer,
         waiting: () => {
@@ -595,10 +616,9 @@ export class LiveVoiceBridge {
       });
 
       const { threadId } = setup;
-      if (setup.spokenApprovals && this.deps.approvalQuestions) {
-        const { signal } = controller;
+      if (setup.spokenApprovals && ask) {
         approvals = new SpokenApprovals({
-          judge: new SpokenApprovalJudge(this.deps.approvalQuestions(actor, setup.bot.id, signal)),
+          judge: new SpokenApprovalJudge(ask),
           floor,
           device,
           load: (runId) =>
@@ -620,7 +640,7 @@ export class LiveVoiceBridge {
               delegations.drop();
             }
             runs.drop(action.runId);
-            await handOver(callId, words, true);
+            await handOver(callId, words, { correction: true });
           },
           unanswered: () => sendingWords > 0 || runs.unanswered,
         });
@@ -889,7 +909,7 @@ export class LiveVoiceBridge {
     botId: string,
     threadId: string,
     callId: string,
-    { words: text, correction }: { words: string; correction: boolean },
+    { words: text, earlier, correction }: { words: string; earlier: string; correction: boolean },
   ) {
     const sent = await runAsTenant(actor, () =>
       this.deps.events.sendUserMessage({
@@ -899,9 +919,10 @@ export class LiveVoiceBridge {
         userId: actor.userId,
         authorUserId: actor.userId,
         blocks: [{ kind: "text", text }],
-        prompt: correction ? spokenChangeRequest(text) : text,
-        // The run whose action was turned down may not propose it again.
-        allowParallelRun: correction,
+        prompt: correction ? spokenChangeRequest(text) : `${earlier} ${text}`.trim(),
+        // The run whose action was turned down may not propose it again. A run under way would
+        // get only the new message, without the earlier words.
+        allowParallelRun: correction || Boolean(earlier),
         trigger: "user",
         clientNonce: callClientNonce(callId, { live: true }),
       }),

@@ -1,6 +1,6 @@
 import { escapePromptData } from "@rakazo/core";
 import { localDateTime } from "../runs/assembly/current-time.prompt.js";
-import { SPOKEN_APPROVAL_POLICY } from "./approvals/spoken-approvals.prompt.js";
+import { DATA_RULE, SPOKEN_APPROVAL_POLICY } from "./approvals/spoken-approvals.prompt.js";
 
 interface LiveVoicePromptInput {
   botName: string;
@@ -47,6 +47,16 @@ export const LIVE_VOICE_DELEGATION_REPLIES = {
   resultFor: (request: string, result: string) =>
     `Result for "${escapePromptData(request)}" and for nothing else the user asked: ${result}`,
 } as const;
+
+/** Asked when the live model answered the caller and handed nothing over: see `LiveVoiceDelegations`. */
+export const UNHANDLED_WORK_INSTRUCTIONS = `A user talks to their assistant on a voice call. The assistant itself can only talk. Looking things up and doing anything is the work of a backend, which gets nothing until it is handed over. Nothing the user says in this part of the call was handed over, even if the assistant says that it is on it. Decide whether any of it still has to be, also when they went on to something else.
+
+work: the user wants something looked up, checked, calculated, done, remembered, changed or stopped, and neither has the assistant read out a result for exactly that, nor is exactly that among the tasks in progress. The same question about another thing is a new task.
+none: the assistant's replies were all they needed, as with a greeting, thanks, small talk, an opinion, today's date, or common knowledge it answered. Also when they only ask how a task in progress is going, or no longer want it.
+
+If unsure, answer none. ${DATA_RULE}
+
+Words: work, none`;
 
 /**
  * System instructions for an in-app live speech-to-speech session with a bot.

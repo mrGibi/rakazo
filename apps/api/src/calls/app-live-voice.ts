@@ -301,8 +301,7 @@ export function apiLiveVoice(
     },
     assertCanSend: (actor, botId) => assertTeachingSendAllowed(deps.prisma, actor, botId),
     openRealtime: (actor, request, account) => openInAppRealtime(deps, actor, request, account),
-    approvalQuestions: (actor, botId, callEnded) =>
-      botModelQuestions(deps, actor, botId, callEnded),
+    modelQuestions: (actor, botId, callEnded) => botModelQuestions(deps, actor, botId, callEnded),
   });
   return {
     upgrade: {

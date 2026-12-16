@@ -142,3 +142,22 @@ it("ends the call when a new session would not help or cannot be had", async () 
   await vi.advanceTimersByTimeAsync(0);
   expect(events).toEqual([{ type: "closed", error: "No voice time left." }]);
 });
+
+it("says news of work the model did not delegate under its latest delegation", async () => {
+  await model.open();
+  const [session] = opened;
+  model.answer("server", "First.", true);
+  const line = { type: "transcript", speaker: "agent" } as const;
+  session!.emit({ ...line, text: "First." });
+  session!.emit({ ...line, text: "Anything else?" });
+  // The bot's own message has the result in the chat already.
+  expect(events).toEqual([
+    { ...line, text: "First.", relayed: true },
+    { ...line, text: "Anything else?" },
+  ]);
+  session!.emit({ type: "delegation", callId: "d1" });
+  session!.emit({ type: "delegation", callId: "d2" });
+  model.answer("server", "Second.", true);
+  model.answer("server", "Not for the caller.", false);
+  expect(session!.got).toEqual([LIVE_VOICE_TOOL_REPLIES.laterNews("First."), ["d2", "Second."]]);
+});

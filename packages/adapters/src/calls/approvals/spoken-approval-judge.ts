@@ -88,7 +88,7 @@ function longestGap(passage: string, said: string): number {
   return longest;
 }
 
-/** Asks the bot's own model, as spoken summaries do. */
+/** Short questions about a live call for the bot's own model, as spoken summaries ask them. */
 export function botModelQuestions(
   deps: {
     prisma: PrismaClient;
@@ -105,7 +105,7 @@ export function botModelQuestions(
 ): AskModel {
   const scope = { userId: actor.userId, spaceId: actor.spaceId, botId };
   return async (instructions, prompt, words) => {
-    const id = `spoken-approval:${randomUUID()}`;
+    const id = `live-voice-question:${randomUUID()}`;
     const record = async (event: Extract<AgentRuntimeEvent, { type: "usage" }>) => {
       await recordUsage(deps.prisma, event, { ...scope, operationId: id, operationKind: "setup" });
     };
@@ -140,7 +140,7 @@ export function botModelQuestions(
       }
       return answer;
     };
-    const answer = (await bestEffort("live-voice.spoken-approval", run()))?.trim().toLowerCase();
+    const answer = (await bestEffort("live-voice.question", run()))?.trim().toLowerCase();
     return words.find((word) => word === answer?.replace(/^["'`]+|["'`.]+$/g, ""));
   };
 }

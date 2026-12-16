@@ -24,8 +24,13 @@ import {
 } from "../phone-calls/phone-call.test-support.js";
 import { userProgressClientNonce } from "../runs/lifecycle/user-progress.js";
 import { returnHelperOutcome, startBackgroundHelper } from "../tasks/background-helpers.js";
+import type { AskModel } from "./approvals/spoken-approval-judge.js";
 import { endCallFromTool } from "./call-request.js";
-import { LIVE_VOICE_DELEGATION_REPLIES, LIVE_VOICE_TOOL_REPLIES } from "./live-voice.prompt.js";
+import {
+  LIVE_VOICE_DELEGATION_REPLIES,
+  LIVE_VOICE_TOOL_REPLIES,
+  UNHANDLED_WORK_INSTRUCTIONS,
+} from "./live-voice.prompt.js";
 import { LiveVoiceBridge } from "./live-voice-bridge.js";
 
 const postgres = postgresOnly ? describe : describe.skip;
@@ -82,7 +87,16 @@ postgres("live voice bridge (PostgreSQL)", () => {
   });
   afterAll(() => db.close());
 
-  async function connect({ delegates, resume = false }: { delegates: boolean; resume?: boolean }) {
+  async function connect({
+    delegates,
+    resume = false,
+    answers,
+  }: {
+    delegates: boolean;
+    resume?: boolean;
+    /** What the bot's own model says to a question about the call. */
+    answers?: (instructions: string, prompt: string) => Promise<string | undefined>;
+  }) {
     const { prisma, fixture } = db;
     const realtime = new InMemoryRealtimeFanout();
     const seeded = await db.seed();
@@ -110,6 +124,7 @@ postgres("live voice bridge (PostgreSQL)", () => {
       authenticate: async () => caller,
       trustedOrigin: () => true,
       resolveBotThread: async () => ({ botId, threadId }),
+      ...(answers ? { modelQuestions: () => answers as AskModel } : {}),
       openRealtime: async (_actor, request) => {
         session = new FakeSession(request, delegates);
         return { provider: "fake", session };
@@ -336,6 +351,51 @@ postgres("live voice bridge (PostgreSQL)", () => {
     // The screen still shows every spoken line.
     expect(toClient.filter(({ type }) => type === "transcript")).toHaveLength(5);
   });
+
+  it("does work the model only promised, and leaves it when the question fails", async () => {
+    const prompts: string[] = [];
+    const replies = ["work", undefined];
+    const call = await connect({
+      delegates: true,
+      answers: async (instructions, prompt) => {
+        expect(instructions).toBe(UNHANDLED_WORK_INSTRUCTIONS);
+        prompts.push(prompt);
+        return replies.shift();
+      },
+    });
+    const { session } = call;
+    session.hear("Ile mieszkańców ma Toruń?");
+    session.emit({ type: "delegation", callId: "d1" });
+    const first = await call.newestRun(1);
+    session.hear("Nie Toruń, tylko <Bydgoszcz>.");
+    session.say("Jasne, już sprawdzam.");
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), LULL);
+    expect(prompts[0]).toContain("User: Nie Toruń, tylko &lt;Bydgoszcz&gt;.");
+    expect(prompts[0]).toContain("<in_progress>\nIle mieszkańców ma Toruń?\n</in_progress>");
+    await vi.waitFor(async () =>
+      expect((await call.chat()).slice(-2)).toEqual([
+        "user: Nie Toruń, tylko <Bydgoszcz>.",
+        "bot: Jasne, już sprawdzam.",
+      ]),
+    );
+    await call.finish(first.id, "330 tysięcy.");
+    await vi.waitFor(
+      () =>
+        expect(spoken(session)).toEqual([
+          [
+            "d1",
+            resultFor("Ile mieszkańców ma Toruń? Nie Toruń, tylko <Bydgoszcz>.", "330 tysięcy."),
+          ],
+        ]),
+      LULL,
+    );
+
+    session.hear("A Kielce?");
+    session.say("Już sprawdzam.");
+    await vi.waitFor(() => expect(prompts).toHaveLength(2), LULL);
+    await vi.waitFor(async () => expect(await call.chat()).toContain("user: A Kielce?"));
+    expect(await call.runs()).toHaveLength(1);
+  }, 30_000);
 
   it("keeps a nudge in the run under way, and follows it into a continuation", async () => {
     const { session, newestRun, runs, finish, steered } = await connect({ delegates: true });

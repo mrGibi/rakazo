@@ -90,6 +90,11 @@ export class SpokenApprovals {
 
   constructor(private readonly host: SpokenApprovalHost) {}
 
+  /** Whether an action is being read out or waits for its answer, or an answer is understood. */
+  get active(): boolean {
+    return this.current !== undefined || this.understanding !== undefined;
+  }
+
   ask(callId: string, runId: string, announce: () => void): void {
     this.queue.push({
       callId,
